@@ -119,6 +119,8 @@ function addCol(table, col, type) {
 }
 for (const t of ['voucher_lines', 'journal']) for (const c of ['debit_partner_id', 'credit_partner_id', 'debit_wh_id', 'credit_wh_id', 'cost_object_id']) addCol(t, c, 'INTEGER');
 addCol('items', 'wh_id', 'INTEGER');
+addCol('voucher_lines', 'months', 'INTEGER');
+for (const c of ['voucher_id', 'line_no', 'line_id']) addCol('assets', c, 'INTEGER');
 // dữ liệu cũ: chép đối tượng chung sang vế phù hợp
 db.exec(`UPDATE journal SET debit_partner_id = partner_id WHERE partner_id IS NOT NULL AND debit_partner_id IS NULL AND credit_partner_id IS NULL AND (debit GLOB '13*' OR debit GLOB '14*' OR debit GLOB '33*' OR debit GLOB '34*');
 UPDATE journal SET credit_partner_id = partner_id WHERE partner_id IS NOT NULL AND credit_partner_id IS NULL AND (credit GLOB '13*' OR credit GLOB '14*' OR credit GLOB '33*' OR credit GLOB '34*');`);

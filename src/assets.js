@@ -6,24 +6,30 @@
 // - Chi phí chờ phân bổ: phân bổ đều theo số kỳ (tháng), từ tháng bắt đầu.
 const { db, tx } = require('./db');
 const { mapFor } = require('./charts');
-const { saveVoucher } = require('./posting');
+const { saveVoucher, recalcCosts } = require('./posting');
+// Nguyên giá của tài sản ghi tăng từ chứng từ = số ghi Nợ TK tài sản trên dòng chứng từ (kể cả giá xuất kho CCDC tự tính)
+function linkedCost(companyId) {
+  recalcCosts(companyId);
+  return Object.fromEntries(db.prepare('SELECT a.id, SUM(j.amount) s FROM assets a JOIN journal j ON j.line_id=a.line_id AND j.debit=a.asset_account WHERE a.company_id=? AND a.line_id IS NOT NULL GROUP BY a.id').all(companyId).map(r => [r.id, r.s]));
+}
+const withCost = (list, lc) => list.map(a => a.line_id ? { ...a, cost: lc[a.id] || 0 } : a);
 
 const pad = n => String(n).padStart(2, '0');
 const lastDay = p => { const [y, m] = p.split('-').map(Number); return `${p}-${pad(new Date(Date.UTC(y, m, 0)).getUTCDate())}`; };
 const dim = p => +lastDay(p).slice(8);
 const monthsBetween = (a, b) => { const [y1, m1] = a.split('-').map(Number), [y2, m2] = b.split('-').map(Number); return (y2 - y1) * 12 + (m2 - m1); };
 
-function defaults(company, o) {
+function defaults(company, o, linked) {
   const M = mapFor(company.regime);
   o.kind = o.kind === 'PB' ? 'PB' : 'TS';
   if (o.kind === 'PB') { o.asset_account = o.asset_account || '242'; o.dep_account = o.dep_account || o.asset_account; o.exp_account = o.exp_account || M.admin_exp; o.method = 'M'; }
   else { o.asset_account = o.asset_account || M.fixed; o.dep_account = o.dep_account || M.dep; o.exp_account = o.exp_account || M.dep_exp; o.method = o.method === 'Y' ? 'Y' : 'M'; }
   o.cost = +o.cost || 0; o.months = +o.months || 0; o.accum_open = +o.accum_open || 0;
   if (!o.code || !o.name) throw new Error('Nhập mã và tên');
-  if (o.cost <= 0) throw new Error('Nguyên giá / giá trị phải lớn hơn 0');
+  if (o.cost <= 0 && !linked) throw new Error('Nguyên giá / giá trị phải lớn hơn 0');
   if (o.months <= 0) throw new Error('Nhập số tháng sử dụng / số kỳ phân bổ');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(o.start_date || '')) throw new Error('Nhập ngày bắt đầu tính khấu hao / phân bổ');
-  if (o.accum_open < 0 || o.accum_open > o.cost) throw new Error('Lũy kế đầu kỳ không hợp lệ');
+  if (o.accum_open < 0 || (!linked && o.accum_open > o.cost)) throw new Error('Lũy kế đầu kỳ không hợp lệ');
   {
     const known = new Set(db.prepare('SELECT code FROM accounts WHERE company_id=?').all(company.id).map(a => a.code));
     for (const a of [o.asset_account, o.dep_account, o.exp_account]) if (!known.has(a)) throw new Error(`Tài khoản ${a} không có trong hệ thống tài khoản của DN`);
@@ -60,7 +66,7 @@ function amountFor(a, p, postedBefore) {
 
 function compute(company, p) {
   if (!/^\d{4}-\d{2}$/.test(p || '')) throw new Error('Chọn kỳ (tháng/năm)');
-  const assets = db.prepare('SELECT * FROM assets WHERE company_id=? ORDER BY kind DESC, code').all(company.id);
+  const assets = withCost(db.prepare('SELECT * FROM assets WHERE company_id=? ORDER BY kind DESC, code').all(company.id), linkedCost(company.id));
   const posted = db.prepare('SELECT asset_id, SUM(amount) s FROM dep_entries WHERE company_id=? AND period<? GROUP BY asset_id').all(company.id, p);
   const pm = Object.fromEntries(posted.map(r => [r.asset_id, r.s]));
   return assets.map(a => ({ asset: a, amount: amountFor(a, p, pm[a.id] || 0), before: a.accum_open + (pm[a.id] || 0) })).filter(x => x.amount > 0);
@@ -98,7 +104,7 @@ function run(company, userId, p) {
 // Bảng tính khấu hao TSCĐ / bảng phân bổ chi phí trả trước cho khoảng thời gian
 function report(companyId, kind, from, to) {
   const pf = from.slice(0, 7), pt = to.slice(0, 7);
-  const assets = db.prepare('SELECT * FROM assets WHERE company_id=? AND kind=? ORDER BY code').all(companyId, kind);
+  const assets = withCost(db.prepare('SELECT * FROM assets WHERE company_id=? AND kind=? ORDER BY code').all(companyId, kind), linkedCost(companyId));
   const ent = db.prepare('SELECT asset_id, period, amount FROM dep_entries WHERE company_id=?').all(companyId);
   const rows = assets.map(a => {
     const mine = ent.filter(e => e.asset_id === a.id);
@@ -111,4 +117,50 @@ function report(companyId, kind, from, to) {
   return { kind, rows, tot };
 }
 
-module.exports = { defaults, preview, run, report, lastDay };
+module.exports = { defaults, preview, run, report, lastDay, linkedCost, withCost };
+
+// ===== Ghi tăng TSCĐ, CCDC / chi phí trả trước từ chứng từ (Hóa đơn MV, Nghiệp vụ khác) =====
+const isFA = (regime, a) => /^21[123]/.test(a || '');
+const isPB = a => /^242/.test(a || '');
+function depAccFor(company, acc, known) {
+  const map24 = { '2111': '2141', '2113': '2143', '2121': '2151', '2123': '2153' };
+  let d = company.regime === 'TT24' ? map24[acc] || '2141' : acc.startsWith('212') ? '2142' : acc.startsWith('213') ? '2143' : '2141';
+  if (!known.has(d)) d = known.has('214') ? '214' : d;
+  return d;
+}
+function syncFromVoucher(company, v, voucherId, lines) {
+  const linked = db.prepare('SELECT * FROM assets WHERE company_id=? AND voucher_id=?').all(company.id, voucherId);
+  const M = mapFor(company.regime);
+  const known = new Set(db.prepare('SELECT code FROM accounts WHERE company_id=?').all(company.id).map(a => a.code));
+  const items = new Map(db.prepare('SELECT * FROM items WHERE company_id=?').all(company.id).map(i => [i.id, i]));
+  const keep = new Set();
+  if (['MUA', 'KHAC'].includes(v.type)) lines.forEach((l, i) => {
+    const acc = l.account; if (!(isFA(company.regime, acc) || isPB(acc))) return;
+    const no = i + 1, kind = isPB(acc) ? 'PB' : 'TS';
+    if (!(+l.months > 0)) throw new Error(`Dòng ${no}: TK Nợ ${acc} là ${kind === 'TS' ? 'TSCĐ' : 'chi phí chờ phân bổ / CCDC'} – nhập "Số tháng KH/PB" để phần mềm ghi tăng và tự tính ${kind === 'TS' ? 'khấu hao' : 'phân bổ'}`);
+    const name = (l.description || items.get(+l.item_id)?.name || v.description || acc).slice(0, 200);
+    const old = linked.find(a => a.line_no === no);
+    if (old) {
+      db.prepare('UPDATE assets SET line_id=?, cost=?, months=?, asset_account=?, kind=?, cost_object_id=COALESCE(?, cost_object_id) WHERE id=?')
+        .run(l.id, l.amount || 0, +l.months, acc, kind, l.cost_object_id || null, old.id);
+      keep.add(old.id);
+    } else {
+      const code = `${kind}-${v.number}-${no}`;
+      const r = db.prepare(`INSERT INTO assets (company_id, code, name, kind, asset_account, dep_account, exp_account, cost, start_date, months, accum_open, cost_object_id, method, voucher_id, line_no, line_id)
+        VALUES (?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?)`).run(company.id, code, name, kind, acc, kind === 'TS' ? depAccFor(company, acc, known) : acc,
+          kind === 'TS' ? M.dep_exp : M.admin_exp, l.amount || 0, v.date, +l.months, l.cost_object_id || null, kind === 'TS' && company.regime === 'TT24' ? 'Y' : 'M', voucherId, no, l.id);
+      keep.add(Number(r.lastInsertRowid));
+    }
+  });
+  for (const a of linked) if (!keep.has(a.id)) {
+    if (db.prepare('SELECT 1 FROM dep_entries WHERE asset_id=? LIMIT 1').get(a.id)) throw new Error(`${a.code} – ${a.name} đã trích khấu hao / phân bổ, không bỏ ghi tăng được`);
+    db.prepare('DELETE FROM assets WHERE id=?').run(a.id);
+  }
+}
+function beforeVoucherDelete(companyId, voucherId) {
+  const a = db.prepare('SELECT a.* FROM assets a WHERE a.company_id=? AND a.voucher_id=? AND EXISTS (SELECT 1 FROM dep_entries e WHERE e.asset_id=a.id) LIMIT 1').get(companyId, voucherId);
+  if (a) throw new Error(`Chứng từ đã ghi tăng ${a.code} – ${a.name} và đã trích khấu hao / phân bổ, không xóa được`);
+  db.prepare('DELETE FROM assets WHERE company_id=? AND voucher_id=?').run(companyId, voucherId);
+}
+module.exports.syncFromVoucher = syncFromVoucher;
+module.exports.beforeVoucherDelete = beforeVoucherDelete;

@@ -172,16 +172,16 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
 
   const cols = {
     BAN: ['item', 'desc', ...(showBL ? ['bl'] : []), 'qty', 'price', 'amount', ...(kt ? ['vat', 'vatamt'] : []), 'acc', 'acc2', 'dpart', 'cpart', 'dwh', 'cwh', 'co'],
-    MUA: ['item', 'desc', 'qty', 'price', 'amount', 'vat', 'vatamt', 'acc', 'acc2', 'dpart', 'cpart', 'dwh', 'cwh', 'co', 'cp'],
+    MUA: ['item', 'desc', 'qty', 'price', 'amount', 'vat', 'vatamt', 'acc', 'acc2', 'dpart', 'cpart', 'dwh', 'cwh', 'co', 'months', 'cp'],
     THU: ['purpose', 'desc', ...(tt58 ? [] : ['acc']), 'amount'],
     CHI: ['purpose', 'desc', ...(tt58 ? [] : ['acc']), 'cp', 'amount'],
     CHUYEN: ['desc', 'amount'],
     NK: ['item', 'desc', 'qty', 'amount', ...(tt58 ? [] : ['acc2'])],
     XK: ['item', 'desc', 'qty', tt58 ? 'cp' : 'acc'],
-    KHAC: ['desc', 'acc', 'acc2', 'dpart', 'cpart', 'dwh', 'cwh', 'co', 'item', 'qty', 'amount', 'cp'],
+    KHAC: ['desc', 'acc', 'acc2', 'dpart', 'cpart', 'dwh', 'cwh', 'co', 'months', 'item', 'qty', 'amount', 'cp'],
   }[T];
   const H = { item: 'Hàng hóa, dịch vụ', desc: 'Diễn giải', bl: 'Ngành nghề (tỷ lệ thuế)', qty: 'Số lượng', price: 'Đơn giá', amount: T === 'XK' ? '' : 'Thành tiền', vat: '% GTGT', vatamt: 'Tiền thuế GTGT',
-    acc: T === 'THU' ? 'TK Có' : 'TK Nợ', acc2: 'TK Có', cp: 'Nhóm chi phí (S2b)', dpart: 'Đối tượng Nợ', cpart: 'Đối tượng Có', dwh: 'Kho Nợ', cwh: 'Kho Có', co: 'Đối tượng THCP', purpose: T === 'THU' ? 'Nội dung thu' : 'Nội dung chi', partner: 'Đối tượng' };
+    acc: T === 'THU' ? 'TK Có' : 'TK Nợ', acc2: 'TK Có', cp: 'Nhóm chi phí (S2b)', dpart: 'Đối tượng Nợ', cpart: 'Đối tượng Có', dwh: 'Kho Nợ', cwh: 'Kho Có', co: 'Đối tượng THCP', months: 'Số tháng KH/PB', purpose: T === 'THU' ? 'Nội dung thu' : 'Nội dung chi', partner: 'Đối tượng' };
   const cell = (c, l, i) => {
     switch (c) {
       case 'item': return `<select data-f="item_id" data-i="${i}">${opts(items, 'id', x => `${x.code} – ${x.name}`, l.item_id, '— Chọn —')}</select>`;
@@ -198,6 +198,7 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
       case 'cpart': return `<select data-f="credit_partner_id" data-i="${i}">${opts(m.partners, 'id', p => `${p.code} – ${p.name}`, l.credit_partner_id, '—')}</select>`;
       case 'dwh': return `<select data-f="debit_wh_id" data-i="${i}">${opts(m.whs, 'id', 'name', l.debit_wh_id, '—')}</select>`;
       case 'cwh': return `<select data-f="credit_wh_id" data-i="${i}">${opts(m.whs, 'id', 'name', l.credit_wh_id, '—')}</select>`;
+      case 'months': return /^(21[123]|242)/.test(l.account || '') ? `<input data-f="months" data-i="${i}" value="${l.months || ''}" placeholder="tháng" title="Số tháng khấu hao (TSCĐ) hoặc số kỳ phân bổ (TK 242, CCDC). Phần mềm tự ghi tăng vào danh mục TSCĐ, CCDC." style="text-align:right;width:70px;background:#fffbe6">` : '<span class="mut">—</span>';
       case 'co': return `<select data-f="cost_object_id" data-i="${i}">${opts(m.cos, 'id', x => `${x.code} – ${x.name}`, l.cost_object_id, '—')}</select>`;
       case 'cp': return (T === 'MUA' && /^15[235-7]/.test(l.account || '')) ? '<span class="mut">Nhập kho</span>' : `<select data-f="cp_group" data-i="${i}">${cpOpts(l.cp_group)}</select>`;
       case 'purpose': return `<select data-f="purpose" data-i="${i}">${opts(Object.entries(purposes).map(([k, p]) => ({ k, n: p[0] })), 'k', 'n', l.purpose, '— Chọn —')}</select>`;
@@ -244,7 +245,7 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
     totals();
     $$('#lines [data-f]').forEach(el => el.onchange = e => {
       const i = +el.dataset.i, f = el.dataset.f, l = lines[i];
-      l[f] = ['qty', 'price', 'amount', 'vat_amount'].includes(f) ? num(el.value) : el.value;
+      l[f] = ['qty', 'price', 'amount', 'vat_amount', 'months'].includes(f) ? num(el.value) : el.value;
       if (f === 'item_id' && T !== 'KHAC') { l.account = T === 'MUA' ? '' : l.account; l.account2 = T === 'BAN' ? '' : l.account2; l.debit_wh_id = l.credit_wh_id = null; }
       if (f === 'item_id') { const it = items.find(x => x.id == el.value); if (it) { l.description = l.description || it.name; if (T === 'BAN') { l.price = l.price || it.sale_price; l.bl_id = l.bl_id || it.bl_id; } l.vat_rate = kt ? it.vat_rate : (T === 'MUA' ? it.vat_rate : 0); } }
       if (f === 'purpose' && purposes[l.purpose]) { const p = purposes[l.purpose]; l.account = p[1]; l.cp_group = p[2] || (T === 'CHI' && /^(6|8)/.test(p[1]) ? 'e' : ''); l.description = l.description || p[0]; }
@@ -300,9 +301,9 @@ const CAT = {
   cost_objects: { title: 'Đối tượng tập hợp chi phí', note: 'Công trình, đơn hàng, sản phẩm, bộ phận... dùng để tập hợp chi phí sản xuất, kinh doanh.', cols: [['code', 'Mã'], ['name', 'Tên đối tượng'], ['kind', 'Loại (công trình, đơn hàng, sản phẩm...)']] },
   business_lines: { title: 'Ngành nghề và tỷ lệ % tính thuế', note: 'Tỷ lệ % GTGT theo Luật Thuế GTGT 2024 (phương pháp trực tiếp); tỷ lệ % TNDN theo Điều 11 Luật Thuế TNDN 2025 và Điều 12 Nghị định 320/2025/NĐ-CP (DN doanh thu năm ≤ 3 tỷ đồng). Anh/chị kiểm tra và chỉnh theo thực tế.', cols: [['name', 'Tên ngành nghề'], ['vat_pct', '% GTGT', 'num'], ['cit_pct', '% TNDN', 'num']] },
 };
-CAT.assets = { title: 'TSCĐ, công cụ dụng cụ, chi phí chờ phân bổ', note: 'Loại "TSCĐ": khấu hao đường thẳng theo tháng, tháng đầu và tháng thôi trích tính theo số ngày (TT 45/2013/TT-BTC); đơn vị HCSN có thể chọn "Hao mòn theo năm" (tính 1 lần vào tháng 12). Loại "Phân bổ": chi phí chờ phân bổ, CCDC (TK 242) phân bổ đều theo số kỳ. Để trống TK thì phần mềm lấy TK mặc định theo chế độ kế toán. Lũy kế đầu kỳ: số đã khấu hao / phân bổ trước khi dùng phần mềm.',
+CAT.assets = { title: 'TSCĐ, công cụ dụng cụ, chi phí chờ phân bổ', note: 'Loại "TSCĐ": khấu hao đường thẳng theo tháng, tháng đầu và tháng thôi trích tính theo số ngày (TT 45/2013/TT-BTC); đơn vị HCSN có thể chọn "Hao mòn theo năm" (tính 1 lần vào tháng 12). Loại "Phân bổ": chi phí chờ phân bổ, CCDC (TK 242) phân bổ đều theo số kỳ. Để trống TK thì phần mềm lấy TK mặc định theo chế độ kế toán. Lũy kế đầu kỳ: số đã khấu hao / phân bổ trước khi dùng phần mềm. TSCĐ, CCDC mua mới: chỉ cần hạch toán Nợ 211x, 213x hoặc 242 trên Hóa đơn MV / Nghiệp vụ khác và nhập "Số tháng KH/PB", phần mềm tự ghi tăng vào danh mục này (nguyên giá, số tháng lấy theo chứng từ).',
   cols: [['code', 'Mã'], ['name', 'Tên tài sản / khoản chi phí'], ['kind', 'Loại', 'akind'], ['cost', 'Nguyên giá / giá trị', 'num'], ['start_date', 'Ngày bắt đầu tính', 'date'], ['months', 'Số tháng SD / số kỳ PB', 'num'],
-    ['accum_open', 'Lũy kế đầu kỳ', 'num'], ['asset_account', 'TK tài sản', 'acc'], ['dep_account', 'TK khấu hao / TK Có', 'acc'], ['exp_account', 'TK chi phí', 'acc'], ['cost_object_id', 'Đối tượng THCP', 'co'], ['method', 'Cách tính', 'method'], ['stop_date', 'Ngày thôi trích', 'date'], ['posted', 'Đã trích (phần mềm)', 'ro']] };
+    ['accum_open', 'Lũy kế đầu kỳ', 'num'], ['asset_account', 'TK tài sản', 'acc'], ['dep_account', 'TK khấu hao / TK Có', 'acc'], ['exp_account', 'TK chi phí', 'acc'], ['cost_object_id', 'Đối tượng THCP', 'co'], ['method', 'Cách tính', 'method'], ['stop_date', 'Ngày thôi trích', 'date'], ['posted', 'Đã trích (phần mềm)', 'ro'], ['vnumber', 'Chứng từ ghi tăng', 'txt']] };
 const AKINDS = { TS: 'TSCĐ', PB: 'Phân bổ (242, CCDC)' }, METHODS = { M: 'Theo tháng', Y: 'Hao mòn theo năm (HCSN)' };
 const KINDS = { HH: 'Hàng hóa', VL: 'Nguyên vật liệu', DC: 'Công cụ dụng cụ', TP: 'Thành phẩm', DV: 'Dịch vụ' };
 on(/^\/cat\/(\w+)$/, async (t) => {
@@ -316,7 +317,7 @@ on(/^\/cat\/(\w+)$/, async (t) => {
     : c[2] === 'co' ? `<select id="e_${c[0]}">${opts(S.meta.cos, 'id', o => `${o.code} – ${o.name}`, x[c[0]], '—')}</select>`
     : c[2] === 'acc' ? `<input id="e_${c[0]}" list="dlacc2" value="${esc(x[c[0]] || '')}" placeholder="mặc định"><datalist id="dlacc2">${leafAccounts().map(a => `<option value="${a.code}">${esc(a.name)}</option>`).join('')}</datalist>`
     : c[2] === 'date' ? `<input type="date" id="e_${c[0]}" value="${esc(x[c[0]] || '')}">`
-    : c[2] === 'ro' ? `<input id="e_${c[0]}" value="${fmtQ(x[c[0]] || 0)}" disabled>`
+    : c[2] === 'ro' ? `<input id="e_${c[0]}" value="${fmtQ(x[c[0]] || 0)}" disabled>` : c[2] === 'txt' ? `<input id="e_${c[0]}" value="${esc(x[c[0]] || '')}" disabled>`
     : `<input id="e_${c[0]}" value="${esc(c[2] === 'num' ? (x[c[0]] ?? '') : x[c[0]])}">`;
   page('/cat/' + t, `<h1>${cfg.title}</h1>${cfg.note ? `<p class="mut">${cfg.note}</p>` : ''}
     <div class="card" id="edit" style="display:none"></div>
@@ -328,7 +329,7 @@ on(/^\/cat\/(\w+)$/, async (t) => {
       <div class="row" style="margin-top:10px;gap:8px">${canWrite() ? `<button class="pri" id="sv">Lưu</button>${x.id ? '<button class="danger" id="dl">Xóa</button>' : ''}` : ''}<button id="cc">Đóng</button></div>`;
     $('#cc').onclick = () => el.style.display = 'none';
     if ($('#sv')) $('#sv').onclick = async () => {
-      const b = {}; for (const c of cfg.cols.filter(c => c[2] !== 'ro')) { const e = $('#e_' + c[0]); b[c[0]] = c[2] === 'bool' ? e.checked : c[2] === 'num' ? (e.value === '' ? null : +e.value.replace(',', '.')) : e.value; }
+      const b = {}; for (const c of cfg.cols.filter(c => !['ro', 'txt'].includes(c[2]))) { const e = $('#e_' + c[0]); b[c[0]] = c[2] === 'bool' ? e.checked : c[2] === 'num' ? (e.value === '' ? null : +e.value.replace(',', '.')) : e.value; }
       try { x.id ? await api('PUT', C(`/${t}/${x.id}`), b) : await api('POST', C('/' + t), b); toast('Đã lưu'); await loadMeta(); route(); } catch (e) { toast(e.message, true); }
     };
     if ($('#dl')) $('#dl').onclick = async () => { if (!confirm('Xóa?')) return; try { await api('DELETE', C(`/${t}/${x.id}`)); await loadMeta(); route(); } catch (e) { toast(e.message, true); } };

@@ -80,7 +80,7 @@ function buildEntries(company, v, lines) {
       const cost = l.amount + (vatDeduct ? 0 : (l.vat_amount || 0));
       E({ line_id: l.id, debit: dr, credit: cr, amount: cost, credit_cash_id: ccash, item_id: it?.id, qty: stocked ? l.qty : 0,
           kind: stocked ? 'stock_in' : 'expense', cp_group: stocked ? null : (l.cp_group || defaultCpGroup(dr)), description: l.description, ...x });
-      if (vatDeduct) E({ line_id: l.id, debit: MAP.vat_in, credit: cr, amount: l.vat_amount, credit_cash_id: ccash, kind: 'vat_in', description: 'Thuế GTGT đầu vào - ' + (l.description || v.description || ''), credit_partner_id: x.credit_partner_id });
+      if (vatDeduct) E({ line_id: l.id, debit: /^21[123]/.test(dr) && db.prepare('SELECT 1 FROM accounts WHERE company_id=? AND code=?').get(company.id, '1332') ? '1332' : MAP.vat_in, credit: cr, amount: l.vat_amount, credit_cash_id: ccash, kind: 'vat_in', description: 'Thuế GTGT đầu vào - ' + (l.description || v.description || ''), credit_partner_id: x.credit_partner_id });
     }
   } else if (v.type === 'THU') {
     if (!cash) throw new Error('Chưa chọn quỹ tiền / tài khoản ngân hàng');
@@ -156,7 +156,7 @@ function saveVoucher(company, userId, input, id) {
     return { item_id: l.item_id ? +l.item_id : null, description: l.description || '', qty, price, amount,
       vat_rate, vat_amount: (type === 'BAN' || type === 'MUA') ? vat_amount : 0,
       bl_id: l.bl_id ? +l.bl_id : null, account: l.account || null, account2: l.account2 || null, cp_group: l.cp_group || null, partner_id: l.partner_id ? +l.partner_id : null,
-      debit_partner_id: +l.debit_partner_id || null, credit_partner_id: +l.credit_partner_id || null, debit_wh_id: +l.debit_wh_id || null, credit_wh_id: +l.credit_wh_id || null, cost_object_id: +l.cost_object_id || null };
+      debit_partner_id: +l.debit_partner_id || null, credit_partner_id: +l.credit_partner_id || null, debit_wh_id: +l.debit_wh_id || null, credit_wh_id: +l.credit_wh_id || null, cost_object_id: +l.cost_object_id || null, months: +l.months || null };
   }).filter(l => l.amount || l.qty);
   if (!lines.length) throw new Error('Chứng từ chưa có dòng chi tiết');
   if (['XK', 'NK', 'BAN', 'MUA'].includes(type)) for (const l of lines) if (l.qty < 0) throw new Error('Số lượng không được âm');
@@ -189,11 +189,12 @@ function saveVoucher(company, userId, input, id) {
         .run(company.id, v.type, v.number, v.date, v.description, v.partner_id, v.cash_account_id, v.cash_account2_id, v.purpose, v.invoice_no, v.invoice_date, v.has_invoice, v.total, v.vat_total, userId);
       id = Number(r.lastInsertRowid);
     }
-    const insLine = db.prepare(`INSERT INTO voucher_lines (voucher_id, item_id, description, qty, price, amount, vat_rate, vat_amount, bl_id, account, account2, cp_group, partner_id, debit_partner_id, credit_partner_id, debit_wh_id, credit_wh_id, cost_object_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    const insLine = db.prepare(`INSERT INTO voucher_lines (voucher_id, item_id, description, qty, price, amount, vat_rate, vat_amount, bl_id, account, account2, cp_group, partner_id, debit_partner_id, credit_partner_id, debit_wh_id, credit_wh_id, cost_object_id, months) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     for (const l of lines) {
-      const r = insLine.run(id, l.item_id, l.description, l.qty, l.price, l.amount, l.vat_rate, l.vat_amount, l.bl_id, l.account, l.account2, l.cp_group, l.partner_id, l.debit_partner_id, l.credit_partner_id, l.debit_wh_id, l.credit_wh_id, l.cost_object_id);
+      const r = insLine.run(id, l.item_id, l.description, l.qty, l.price, l.amount, l.vat_rate, l.vat_amount, l.bl_id, l.account, l.account2, l.cp_group, l.partner_id, l.debit_partner_id, l.credit_partner_id, l.debit_wh_id, l.credit_wh_id, l.cost_object_id, l.months);
       l.id = Number(r.lastInsertRowid);
     }
+    require('./assets').syncFromVoucher(company, v, id, lines);
     const entries = buildEntries(company, v, lines);
     const ins = insJournal();
     for (const e of entries) ins.put({ ...e, partner_id: e.partner_id || e.debit_partner_id || e.credit_partner_id || null, company_id: company.id, voucher_id: id, src: 'v' });

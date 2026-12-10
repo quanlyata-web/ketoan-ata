@@ -243,18 +243,23 @@ co.put('/vouchers/:id', wrap(req => ({ id: P.saveVoucher(req.company, req.user.i
 // ---------- TSCĐ, chi phí chờ phân bổ, khấu hao ----------
 const AS = require('./src/assets');
 const AF = ['code', 'name', 'kind', 'asset_account', 'dep_account', 'exp_account', 'cost', 'start_date', 'months', 'accum_open', 'cost_object_id', 'method', 'stop_date', 'note'];
-co.get('/assets', wrap(req => db.prepare('SELECT a.*, (SELECT COALESCE(SUM(amount),0) FROM dep_entries e WHERE e.asset_id=a.id) posted FROM assets a WHERE company_id=? ORDER BY kind DESC, code').all(cid(req))));
+co.get('/assets', wrap(req => AS.withCost(db.prepare(`SELECT a.*, (SELECT COALESCE(SUM(amount),0) FROM dep_entries e WHERE e.asset_id=a.id) posted, (SELECT number FROM vouchers v WHERE v.id=a.voucher_id) vnumber FROM assets a WHERE company_id=? ORDER BY kind DESC, code`).all(cid(req)), AS.linkedCost(cid(req)))));
 co.post('/assets', wrap(req => {
   const o = AS.defaults(req.company, Object.fromEntries(AF.map(f => [f, req.body[f] === '' ? null : req.body[f] ?? null])));
   const r = db.prepare(`INSERT INTO assets (company_id, ${AF.join(',')}) VALUES (?, ${AF.map(() => '?').join(',')})`).run(cid(req), ...AF.map(f => o[f]));
   return { id: Number(r.lastInsertRowid) };
 }));
 co.put('/assets/:id', wrap(req => {
-  const o = AS.defaults(req.company, Object.fromEntries(AF.map(f => [f, req.body[f] === '' ? null : req.body[f] ?? null])));
+  const cur = db.prepare('SELECT * FROM assets WHERE id=? AND company_id=?').get(+req.params.id, cid(req));
+  if (!cur) throw new Error('Không tìm thấy');
+  const b = Object.fromEntries(AF.map(f => [f, req.body[f] === '' ? null : req.body[f] ?? null]));
+  if (cur.voucher_id) for (const f of ['kind', 'cost', 'months', 'asset_account', 'start_date']) b[f] = f === 'start_date' ? (b.start_date || cur.start_date) : cur[f]; // ghi tăng từ chứng từ: nguyên giá, số tháng, TK lấy theo chứng từ
+  const o = AS.defaults(req.company, b, !!cur.voucher_id);
   db.prepare(`UPDATE assets SET ${AF.map(f => f + '=?').join(',')} WHERE id=? AND company_id=?`).run(...AF.map(f => o[f]), +req.params.id, cid(req));
   return { ok: true };
 }));
 co.delete('/assets/:id', wrap(req => {
+  if (db.prepare('SELECT voucher_id FROM assets WHERE id=? AND company_id=?').get(+req.params.id, cid(req))?.voucher_id) throw new Error('Tài sản ghi tăng từ chứng từ: xóa hoặc sửa dòng trên chứng từ gốc');
   if (db.prepare('SELECT 1 FROM dep_entries WHERE asset_id=? AND company_id=? LIMIT 1').get(+req.params.id, cid(req))) throw new Error('Đã trích khấu hao / phân bổ, không xóa được. Nhập "Ngày thôi trích" nếu đã thanh lý hoặc ngừng sử dụng.');
   db.prepare('DELETE FROM assets WHERE id=? AND company_id=?').run(+req.params.id, cid(req)); return { ok: true };
 }));
@@ -265,7 +270,7 @@ co.delete('/vouchers/:id', wrap(req => {
   const v = db.prepare('SELECT * FROM vouchers WHERE id=? AND company_id=?').get(+req.params.id, cid(req));
   if (!v) throw new Error('Không tìm thấy chứng từ');
   if (req.company.locked_until && v.date <= req.company.locked_until) throw new Error('Chứng từ thuộc kỳ đã khóa sổ');
-  db.prepare('DELETE FROM vouchers WHERE id=?').run(v.id);
+  tx(() => { AS.beforeVoucherDelete(cid(req), v.id); db.prepare('DELETE FROM vouchers WHERE id=?').run(v.id); });
   db.prepare('INSERT INTO audit_log (company_id, user_id, action, detail) VALUES (?,?,?,?)').run(cid(req), req.user.id, 'xoa_chung_tu', `${v.type} ${v.number}`);
   return { ok: true };
 }));
