@@ -41,3 +41,10 @@ Dữ liệu lưu trong file `data/ketoan.db` (SQLite). Sao lưu: copy file này 
 - TT99/TT200: TK chi phí mặc định khi mua dịch vụ không qua kho là 6428 (chi phí bằng tiền khác); hệ thống báo lỗi nếu nhập TK không có trong danh mục.
 - TT24: TK ngoài bảng (loại 0) ghi đơn trên màn Nghiệp vụ khác: chỉ nhập TK Nợ (ghi tăng, ví dụ nhận dự toán Nợ 00822) hoặc chỉ TK Có (ghi giảm, ví dụ rút dự toán thực chi Có 008222). Bút toán ngoài bảng cần lập dòng riêng, phần mềm chưa tự sinh kèm bút toán chi phí.
 - TT24: B01/BCQT chưa có phần viện trợ, vay nợ nước ngoài và chỉ tiêu kinh phí giảm trong năm; phụ biểu F01-01, F01-02/BCQT chưa có.
+
+## Chạy trên máy chủ riêng (VPS) với tên miền
+- Trỏ bản ghi DNS A của tên miền (vd. `ketoan.tuvanthueata.vn`) về IP của VPS.
+- Trên VPS Ubuntu: `sudo DOMAIN=ketoan.tuvanthueata.vn REPO_URL=<địa chỉ git> bash deploy/install-vps.sh`. Kho đang để riêng tư nên cần token hoặc deploy key để clone.
+- Script này cài Node 22, Caddy (tự cấp HTTPS), dịch vụ systemd và lịch sao lưu hằng ngày lúc 23:30 vào `/var/lib/ketoan/backup` (giữ 30 bản).
+- Cập nhật bản mới: `sudo bash /opt/ketoan/deploy/update.sh`.
+- Chuyển dữ liệu từ máy cũ: chép `data/ketoan.db` (sau khi tắt phần mềm) vào `/var/lib/ketoan/ketoan.db`, rồi chạy `chown ketoan:ketoan` cho file đó và `systemctl restart ketoan`.
