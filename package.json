@@ -1,0 +1,19 @@
+{
+  "name": "ketoan-ata",
+  "version": "0.1.0",
+  "description": "Phần mềm kế toán đa chế độ (TT58, TT133...) - Công ty CP Tư vấn Thuế ATA",
+  "main": "server.js",
+  "scripts": {
+    "start": "node --no-warnings server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "cookie-parser": "^1.4.7",
+    "express": "^4.22.3"
+  },
+  "engines": {
+    "node": ">=22.13"
+  }
+}

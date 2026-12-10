@@ -1,0 +1,282 @@
+'use strict';
+const express = require('express');
+const cookieParser = require('cookie-parser');
+const crypto = require('crypto');
+const path = require('path');
+const { db, tx } = require('./src/db');
+const { REGIMES, MAP, CP_GROUPS, DEFAULT_LINES } = require('./src/charts');
+const P = require('./src/posting');
+const R = require('./src/reports');
+
+const app = express();
+app.use(express.json({ limit: '2mb' }));
+app.use(cookieParser());
+app.use(express.static(path.join(__dirname, 'public')));
+
+// ---------- Mật khẩu & phiên ----------
+function hash(pw) { const salt = crypto.randomBytes(16).toString('hex'); return salt + ':' + crypto.scryptSync(pw, salt, 64).toString('hex'); }
+function verify(pw, h) { const [salt, k] = h.split(':'); const kk = crypto.scryptSync(pw, salt, 64).toString('hex'); return crypto.timingSafeEqual(Buffer.from(k, 'hex'), Buffer.from(kk, 'hex')); }
+
+if (!db.prepare('SELECT 1 FROM users LIMIT 1').get()) {
+  const pw = process.env.ADMIN_PASSWORD || 'admin123';
+  db.prepare('INSERT INTO users (username, password_hash, full_name, is_admin) VALUES (?,?,?,1)').run('admin', hash(pw), 'Quản trị hệ thống');
+  console.log('Đã tạo tài khoản quản trị: admin /', pw);
+}
+
+const wrap = fn => (req, res) => { try { const r = fn(req, res); if (r !== undefined) res.json(r); } catch (e) { res.status(400).json({ error: e.message }); } };
+
+function auth(req, res, next) {
+  const s = req.cookies.sid && db.prepare('SELECT * FROM sessions WHERE token=? AND expires>?').get(req.cookies.sid, Date.now());
+  if (!s) return res.status(401).json({ error: 'Chưa đăng nhập' });
+  req.user = db.prepare('SELECT id, username, full_name, is_admin FROM users WHERE id=? AND active=1').get(s.user_id);
+  if (!req.user) return res.status(401).json({ error: 'Tài khoản đã bị khóa' });
+  next();
+}
+const adminOnly = (req, res, next) => req.user.is_admin ? next() : res.status(403).json({ error: 'Chỉ quản trị hệ thống' });
+
+app.post('/api/login', wrap((req, res) => {
+  const u = db.prepare('SELECT * FROM users WHERE username=? AND active=1').get(String(req.body.username || '').trim());
+  if (!u || !verify(String(req.body.password || ''), u.password_hash)) throw new Error('Sai tên đăng nhập hoặc mật khẩu');
+  const token = crypto.randomBytes(32).toString('hex');
+  db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(token, u.id, Date.now() + 12 * 3600e3);
+  res.cookie('sid', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600e3 });
+  return { ok: true };
+}));
+app.post('/api/logout', (req, res) => { if (req.cookies.sid) db.prepare('DELETE FROM sessions WHERE token=?').run(req.cookies.sid); res.clearCookie('sid'); res.json({ ok: true }); });
+
+app.use('/api', auth);
+
+app.get('/api/me', wrap(req => {
+  const companies = req.user.is_admin
+    ? db.prepare("SELECT c.id, c.name, c.tax_code, c.regime, 'quanly' role FROM companies c ORDER BY c.name").all()
+    : db.prepare('SELECT c.id, c.name, c.tax_code, c.regime, m.role FROM companies c JOIN memberships m ON m.company_id=c.id WHERE m.user_id=? ORDER BY c.name').all(req.user.id);
+  return { user: req.user, companies, regimes: REGIMES_PUBLIC };
+}));
+const REGIMES_PUBLIC = Object.fromEntries(Object.entries(REGIMES).map(([k, v]) => [k, { name: v.name, ready: v.ready, accounts_visible: v.accounts_visible }]));
+
+app.post('/api/me/password', wrap(req => {
+  const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
+  if (!verify(String(req.body.old || ''), u.password_hash)) throw new Error('Mật khẩu cũ không đúng');
+  if (String(req.body.new || '').length < 6) throw new Error('Mật khẩu mới tối thiểu 6 ký tự');
+  db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hash(req.body.new), u.id);
+  return { ok: true };
+}));
+
+// ---------- Quản trị hệ thống ----------
+app.get('/api/admin/users', adminOnly, wrap(() => {
+  const users = db.prepare('SELECT id, username, full_name, is_admin, active FROM users ORDER BY username').all();
+  const ms = db.prepare('SELECT * FROM memberships').all();
+  return users.map(u => ({ ...u, memberships: ms.filter(m => m.user_id === u.id) }));
+}));
+app.post('/api/admin/users', adminOnly, wrap(req => {
+  const b = req.body;
+  if (!b.username || !b.password) throw new Error('Nhập tên đăng nhập và mật khẩu');
+  const r = db.prepare('INSERT INTO users (username, password_hash, full_name, is_admin) VALUES (?,?,?,?)').run(b.username.trim(), hash(b.password), b.full_name || '', b.is_admin ? 1 : 0);
+  return { id: Number(r.lastInsertRowid) };
+}));
+app.put('/api/admin/users/:id', adminOnly, wrap(req => {
+  const b = req.body, id = +req.params.id;
+  tx(() => {
+    db.prepare('UPDATE users SET full_name=?, is_admin=?, active=? WHERE id=?').run(b.full_name || '', b.is_admin ? 1 : 0, b.active === false ? 0 : 1, id);
+    if (b.password) db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hash(b.password), id);
+    if (Array.isArray(b.memberships)) {
+      db.prepare('DELETE FROM memberships WHERE user_id=?').run(id);
+      for (const m of b.memberships) if (m.role) db.prepare('INSERT INTO memberships VALUES (?,?,?)').run(id, +m.company_id, m.role);
+    }
+    if (b.active === false) db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
+  });
+  return { ok: true };
+}));
+
+function seedCompany(cid, regime) {
+  const reg = REGIMES[regime];
+  const ins = db.prepare('INSERT OR IGNORE INTO accounts VALUES (?,?,?,?,?)');
+  for (const [code, name, parent, nature] of reg.chart) ins.run(cid, code, name, parent, nature);
+  db.prepare("INSERT INTO cash_accounts (company_id, name, kind, account_code) VALUES (?, 'Tiền mặt tại quỹ', 'TM', ?)").run(cid, MAP.cash);
+  const bl = db.prepare('INSERT INTO business_lines (company_id, name, vat_pct, cit_pct) VALUES (?,?,?,?)');
+  for (const [n, v, c] of DEFAULT_LINES) bl.run(cid, n, v, c);
+}
+const COMPANY_FIELDS = ['name', 'tax_code', 'address', 'legal_rep', 'chief_accountant', 'regime', 'tt58_group', 'vat_method', 'cit_method', 'cit_rate', 'start_date'];
+function normCompany(b) {
+  const o = {}; for (const f of COMPANY_FIELDS) o[f] = b[f] ?? null;
+  if (!o.name) throw new Error('Nhập tên doanh nghiệp');
+  if (!REGIMES[o.regime]) throw new Error('Chế độ kế toán không hợp lệ');
+  if (!REGIMES[o.regime].ready) throw new Error(`${REGIMES[o.regime].name}: đang phát triển (giai đoạn sau)`);
+  if (o.regime === 'TT58') {
+    o.tt58_group = +o.tt58_group || 1;
+    o.vat_method = [3, 4].includes(o.tt58_group) ? 'KT' : 'TT';
+    o.cit_method = [2, 4].includes(o.tt58_group) ? 'TN' : 'TL';
+  } else { o.tt58_group = null; o.vat_method = o.vat_method || 'KT'; o.cit_method = 'TN'; }
+  o.cit_rate = o.cit_rate === null || o.cit_rate === '' ? 15 : +o.cit_rate;
+  o.start_date = o.start_date || '2027-01-01';
+  return o;
+}
+app.post('/api/admin/companies', adminOnly, wrap(req => {
+  const o = normCompany(req.body);
+  return tx(() => {
+    const r = db.prepare(`INSERT INTO companies (${COMPANY_FIELDS.join(',')}) VALUES (${COMPANY_FIELDS.map(() => '?').join(',')})`).run(...COMPANY_FIELDS.map(f => o[f]));
+    const id = Number(r.lastInsertRowid); seedCompany(id, o.regime); return { id };
+  });
+}));
+app.delete('/api/admin/companies/:id', adminOnly, wrap(req => {
+  const c = db.prepare('SELECT * FROM companies WHERE id=?').get(+req.params.id);
+  if (!c) throw new Error('Không tìm thấy');
+  if (req.body?.confirm !== c.tax_code && req.body?.confirm !== c.name) throw new Error('Nhập đúng mã số thuế (hoặc tên DN) để xác nhận xóa');
+  db.prepare('DELETE FROM companies WHERE id=?').run(c.id); return { ok: true };
+}));
+
+// ---------- Theo doanh nghiệp ----------
+const co = express.Router({ mergeParams: true });
+app.use('/api/c/:cid', co);
+co.use((req, res, next) => {
+  const cid = +req.params.cid;
+  req.company = db.prepare('SELECT * FROM companies WHERE id=?').get(cid);
+  if (!req.company) return res.status(404).json({ error: 'Không tìm thấy doanh nghiệp' });
+  req.role = req.user.is_admin ? 'quanly' : db.prepare('SELECT role FROM memberships WHERE user_id=? AND company_id=?').get(req.user.id, cid)?.role;
+  if (!req.role) return res.status(403).json({ error: 'Anh/chị không có quyền với doanh nghiệp này' });
+  if (req.method !== 'GET' && req.role === 'xem') return res.status(403).json({ error: 'Tài khoản chỉ có quyền xem' });
+  next();
+});
+const managerOnly = (req, res, next) => req.role === 'quanly' ? next() : res.status(403).json({ error: 'Chỉ người quản lý DN được thực hiện' });
+const cid = req => req.company.id;
+
+co.get('/meta', wrap(req => ({
+  company: req.company, role: req.role, regime: REGIMES_PUBLIC[req.company.regime],
+  accounts: db.prepare('SELECT code, name, parent, nature FROM accounts WHERE company_id=? ORDER BY code').all(cid(req)),
+  partners: db.prepare('SELECT * FROM partners WHERE company_id=? ORDER BY code').all(cid(req)),
+  items: db.prepare('SELECT * FROM items WHERE company_id=? ORDER BY code').all(cid(req)),
+  cash: db.prepare('SELECT * FROM cash_accounts WHERE company_id=? ORDER BY kind DESC, id').all(cid(req)),
+  lines: db.prepare('SELECT * FROM business_lines WHERE company_id=? ORDER BY id').all(cid(req)),
+  types: P.TYPE_NAMES, thu: P.THU_PURPOSES, chi: P.CHI_PURPOSES, cp_groups: CP_GROUPS, map: MAP, books: R.bookList(req.company),
+})));
+
+co.put('/settings', managerOnly, wrap(req => {
+  const o = normCompany({ ...req.company, ...req.body });
+  if (o.regime !== req.company.regime) {
+    const used = db.prepare('SELECT 1 FROM journal WHERE company_id=? LIMIT 1').get(cid(req));
+    if (used && !(['TT58', 'TT133'].includes(o.regime) && ['TT58', 'TT133'].includes(req.company.regime)))
+      throw new Error('DN đã có dữ liệu, không đổi chế độ kế toán được');
+  }
+  db.prepare(`UPDATE companies SET ${COMPANY_FIELDS.map(f => f + '=?').join(',')} WHERE id=?`).run(...COMPANY_FIELDS.map(f => o[f]), cid(req));
+  return { ok: true };
+}));
+co.put('/lock', managerOnly, wrap(req => {
+  db.prepare('UPDATE companies SET locked_until=? WHERE id=?').run(req.body.locked_until || null, cid(req));
+  db.prepare('INSERT INTO audit_log (company_id, user_id, action, detail) VALUES (?,?,?,?)').run(cid(req), req.user.id, 'khoa_so', req.body.locked_until || 'mở khóa');
+  return { ok: true };
+}));
+
+// Danh mục chung: partners, items, cash_accounts, business_lines
+const CATALOGS = {
+  partners: ['code', 'name', 'tax_code', 'address', 'phone', 'is_customer', 'is_supplier', 'is_employee'],
+  items: ['code', 'name', 'unit', 'kind', 'sale_price', 'vat_rate', 'bl_id'],
+  cash_accounts: ['name', 'kind', 'bank_no', 'bank_name', 'account_code'],
+  business_lines: ['name', 'vat_pct', 'cit_pct'],
+};
+for (const [t, fields] of Object.entries(CATALOGS)) {
+  const fix = (b) => {
+    const o = {}; for (const f of fields) o[f] = b[f] === '' || b[f] === undefined ? null : b[f];
+    if (t === 'cash_accounts') { o.kind = o.kind === 'NH' ? 'NH' : 'TM'; o.account_code = o.kind === 'NH' ? MAP.bank : MAP.cash; }
+    for (const f of ['is_customer', 'is_supplier', 'is_employee']) if (f in o) o[f] = o[f] ? 1 : 0;
+    if (!o.name) throw new Error('Nhập tên');
+    return o;
+  };
+  co.get('/' + t, wrap(req => db.prepare(`SELECT * FROM ${t} WHERE company_id=? ORDER BY ${t === 'cash_accounts' || t === 'business_lines' ? 'id' : 'code'}`).all(cid(req))));
+  co.post('/' + t, wrap(req => {
+    const o = fix(req.body);
+    const r = db.prepare(`INSERT INTO ${t} (company_id, ${fields.join(',')}) VALUES (?, ${fields.map(() => '?').join(',')})`).run(cid(req), ...fields.map(f => o[f]));
+    return { id: Number(r.lastInsertRowid) };
+  }));
+  co.put('/' + t + '/:id', wrap(req => {
+    const o = fix(req.body);
+    db.prepare(`UPDATE ${t} SET ${fields.map(f => f + '=?').join(',')} WHERE id=? AND company_id=?`).run(...fields.map(f => o[f]), +req.params.id, cid(req));
+    return { ok: true };
+  }));
+  co.delete('/' + t + '/:id', wrap(req => {
+    const col = { partners: 'partner_id', items: 'item_id', cash_accounts: 'debit_cash_id', business_lines: 'bl_id' }[t];
+    const used = db.prepare(`SELECT 1 FROM journal WHERE company_id=? AND (${col}=?${t === 'cash_accounts' ? ' OR credit_cash_id=?' : ''}) LIMIT 1`).get(cid(req), +req.params.id, ...(t === 'cash_accounts' ? [+req.params.id] : []));
+    if (used) throw new Error('Đã phát sinh nghiệp vụ, không xóa được');
+    db.prepare(`DELETE FROM ${t} WHERE id=? AND company_id=?`).run(+req.params.id, cid(req));
+    return { ok: true };
+  }));
+}
+
+// Tài khoản chi tiết (TT133)
+co.post('/accounts', managerOnly, wrap(req => {
+  const { code, name, parent } = req.body;
+  const p = db.prepare('SELECT * FROM accounts WHERE company_id=? AND code=?').get(cid(req), parent);
+  if (!p) throw new Error('Tài khoản cấp trên không tồn tại');
+  if (!String(code).startsWith(parent) || code === parent) throw new Error('Số hiệu TK chi tiết phải bắt đầu bằng TK cấp trên');
+  if (db.prepare('SELECT 1 FROM journal WHERE company_id=? AND (debit=? OR credit=?) LIMIT 1').get(cid(req), parent, parent)) throw new Error('TK cấp trên đã phát sinh, không mở thêm TK chi tiết được');
+  db.prepare('INSERT INTO accounts VALUES (?,?,?,?,?)').run(cid(req), code, name, parent, p.nature);
+  return { ok: true };
+}));
+
+// Chứng từ
+co.get('/vouchers', wrap(req => {
+  const q = req.query; const args = [cid(req)]; let w = 'v.company_id=?';
+  if (q.type) { w += ' AND v.type=?'; args.push(q.type); }
+  if (q.from) { w += ' AND v.date>=?'; args.push(q.from); }
+  if (q.to) { w += ' AND v.date<=?'; args.push(q.to); }
+  if (q.q) { w += ' AND (v.number LIKE ? OR v.description LIKE ? OR p.name LIKE ? OR v.invoice_no LIKE ?)'; const s = `%${q.q}%`; args.push(s, s, s, s); }
+  return db.prepare(`SELECT v.*, p.name partner_name, u.username created_by_name FROM vouchers v LEFT JOIN partners p ON p.id=v.partner_id LEFT JOIN users u ON u.id=v.created_by WHERE ${w} ORDER BY v.date DESC, v.id DESC LIMIT 1000`).all(...args);
+}));
+co.get('/vouchers/next/:type', wrap(req => ({ number: P.nextNumber(cid(req), req.params.type) })));
+co.get('/vouchers/:id', wrap(req => {
+  const v = db.prepare('SELECT * FROM vouchers WHERE id=? AND company_id=?').get(+req.params.id, cid(req));
+  if (!v) throw new Error('Không tìm thấy chứng từ');
+  v.lines = db.prepare('SELECT * FROM voucher_lines WHERE voucher_id=? ORDER BY id').all(v.id);
+  v.entries = db.prepare('SELECT debit, credit, amount, description, src FROM journal WHERE voucher_id=? ORDER BY id').all(v.id);
+  return v;
+}));
+co.post('/vouchers', wrap(req => ({ id: P.saveVoucher(req.company, req.user.id, req.body) })));
+co.put('/vouchers/:id', wrap(req => ({ id: P.saveVoucher(req.company, req.user.id, { ...req.body, _edit: true }, +req.params.id) })));
+co.delete('/vouchers/:id', wrap(req => {
+  const v = db.prepare('SELECT * FROM vouchers WHERE id=? AND company_id=?').get(+req.params.id, cid(req));
+  if (!v) throw new Error('Không tìm thấy chứng từ');
+  if (req.company.locked_until && v.date <= req.company.locked_until) throw new Error('Chứng từ thuộc kỳ đã khóa sổ');
+  db.prepare('DELETE FROM vouchers WHERE id=?').run(v.id);
+  db.prepare('INSERT INTO audit_log (company_id, user_id, action, detail) VALUES (?,?,?,?)').run(cid(req), req.user.id, 'xoa_chung_tu', `${v.type} ${v.number}`);
+  return { ok: true };
+}));
+
+co.post('/closing', wrap(req => ({ id: P.closingEntries(req.company, req.user.id, req.body.from, req.body.to) })));
+
+// Số dư đầu kỳ
+co.get('/openings', wrap(req => db.prepare("SELECT * FROM journal WHERE company_id=? AND src='open' ORDER BY id").all(cid(req))));
+co.put('/openings', wrap(req => {
+  const rows = req.body.rows || [];
+  if (req.company.locked_until) throw new Error('DN đã khóa sổ, không sửa số dư đầu kỳ được');
+  const items = new Map(db.prepare('SELECT * FROM items WHERE company_id=?').all(cid(req)).map(i => [i.id, i]));
+  const cash = new Map(db.prepare('SELECT * FROM cash_accounts WHERE company_id=?').all(cid(req)).map(i => [i.id, i]));
+  tx(() => {
+    db.prepare("DELETE FROM journal WHERE company_id=? AND src='open'").run(cid(req));
+    const ins = db.prepare(`INSERT INTO journal (company_id, src, date, debit, credit, amount, description, partner_id, item_id, qty, debit_cash_id, credit_cash_id, kind) VALUES (?, 'open', '1900-01-01', ?, ?, ?, 'Số dư đầu kỳ', ?, ?, ?, ?, NULL, ?)`);
+    for (const r of rows) {
+      let acc = r.account; const amt = Math.round(+r.amount || 0); if (!amt && !+r.qty) continue;
+      let cashId = null, kind = 'open';
+      if (r.item_id) { const it = items.get(+r.item_id); acc = MAP.stock[it.kind]; kind = 'open_stock'; }
+      if (r.cash_account_id) { const c = cash.get(+r.cash_account_id); acc = c.account_code; cashId = c.id; }
+      if (!acc) throw new Error('Thiếu tài khoản cho số dư đầu kỳ');
+      const side = r.side === 'C' ? 'C' : 'D';
+      ins.run(cid(req), side === 'D' ? acc : '000', side === 'D' ? '000' : acc, amt, r.partner_id ? +r.partner_id : null, r.item_id ? +r.item_id : null, +r.qty || 0, cashId, kind);
+    }
+  });
+  return { ok: true };
+}));
+
+// Sổ sách, báo cáo
+co.get('/reports/:key', wrap(req => R.run(cid(req), req.params.key, req.query)));
+co.get('/dashboard', wrap(req => R.dashboard(cid(req), req.query.from, req.query.to)));
+co.get('/audit', managerOnly, wrap(req => db.prepare('SELECT a.*, u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id WHERE company_id=? ORDER BY a.id DESC LIMIT 300').all(cid(req))));
+
+app.get(/^\/(?!api).*/, (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+
+const PORT = process.env.PORT || 3000;
+if (require.main === module) app.listen(PORT, () => {
+  console.log(`Phần mềm kế toán ATA đang chạy: http://localhost:${PORT}`);
+  const ips = Object.values(require('os').networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address);
+  if (ips.length) console.log('Máy khác cùng mạng nội bộ truy cập: ' + ips.map(ip => `http://${ip}:${PORT}`).join('  '));
+  console.log('Giữ cửa sổ này mở trong khi sử dụng. Đóng cửa sổ để tắt phần mềm.');
+});
+module.exports = app;

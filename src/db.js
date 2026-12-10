@@ -1,0 +1,100 @@
+'use strict';
+const { DatabaseSync } = require('node:sqlite');
+const path = require('path');
+const fs = require('fs');
+
+const DB_PATH = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'ketoan.db');
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+const db = new DatabaseSync(DB_PATH);
+db.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;');
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
+  full_name TEXT, is_admin INTEGER DEFAULT 0, active INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS companies (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, tax_code TEXT, address TEXT, legal_rep TEXT, chief_accountant TEXT,
+  regime TEXT NOT NULL DEFAULT 'TT58',          -- TT58 | TT133 | TT99 | TT200 | TT24
+  tt58_group INTEGER DEFAULT 1,                  -- 1..4 (chỉ dùng cho TT58)
+  vat_method TEXT DEFAULT 'TT',                  -- KT: khấu trừ | TT: trực tiếp (tỷ lệ %)
+  cit_method TEXT DEFAULT 'TL',                  -- TN: thu nhập tính thuế | TL: tỷ lệ % doanh thu
+  cit_rate REAL DEFAULT 15,
+  start_date TEXT NOT NULL DEFAULT '2027-01-01', -- ngày bắt đầu hạch toán trên phần mềm
+  locked_until TEXT,                             -- khóa sổ đến ngày
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS memberships (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'ketoan',           -- quanly | ketoan | xem
+  PRIMARY KEY (user_id, company_id)
+);
+CREATE TABLE IF NOT EXISTS accounts (
+  company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  code TEXT NOT NULL, name TEXT NOT NULL, parent TEXT, nature TEXT, -- D: dư Nợ | C: dư Có | L: lưỡng tính
+  PRIMARY KEY (company_id, code)
+);
+CREATE TABLE IF NOT EXISTS partners (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  code TEXT NOT NULL, name TEXT NOT NULL, tax_code TEXT, address TEXT, phone TEXT,
+  is_customer INTEGER DEFAULT 1, is_supplier INTEGER DEFAULT 0, is_employee INTEGER DEFAULT 0,
+  UNIQUE (company_id, code)
+);
+CREATE TABLE IF NOT EXISTS items (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  code TEXT NOT NULL, name TEXT NOT NULL, unit TEXT, kind TEXT DEFAULT 'HH', -- HH, VL, DC, TP, DV
+  sale_price REAL DEFAULT 0, vat_rate REAL DEFAULT 10, bl_id INTEGER,
+  UNIQUE (company_id, code)
+);
+CREATE TABLE IF NOT EXISTS cash_accounts (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'TM', bank_no TEXT, bank_name TEXT, account_code TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS business_lines (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, vat_pct REAL DEFAULT 0, cit_pct REAL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS vouchers (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  type TEXT NOT NULL,           -- BAN, MUA, THU, CHI, CHUYEN, NK, XK, KHAC
+  number TEXT NOT NULL, date TEXT NOT NULL, description TEXT,
+  partner_id INTEGER REFERENCES partners(id), cash_account_id INTEGER REFERENCES cash_accounts(id),
+  cash_account2_id INTEGER REFERENCES cash_accounts(id),
+  purpose TEXT, account TEXT, cp_group TEXT,
+  invoice_no TEXT, invoice_date TEXT, has_invoice INTEGER DEFAULT 1,
+  total REAL DEFAULT 0, vat_total REAL DEFAULT 0,
+  created_by INTEGER, updated_by INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT,
+  UNIQUE (company_id, type, number)
+);
+CREATE TABLE IF NOT EXISTS voucher_lines (
+  id INTEGER PRIMARY KEY, voucher_id INTEGER NOT NULL REFERENCES vouchers(id) ON DELETE CASCADE,
+  item_id INTEGER REFERENCES items(id), description TEXT, qty REAL DEFAULT 0, price REAL DEFAULT 0,
+  amount REAL DEFAULT 0, vat_rate REAL DEFAULT 0, vat_amount REAL DEFAULT 0,
+  bl_id INTEGER, account TEXT, account2 TEXT, cp_group TEXT, partner_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS journal (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  voucher_id INTEGER REFERENCES vouchers(id) ON DELETE CASCADE, line_id INTEGER,
+  src TEXT DEFAULT 'v',         -- v: chứng từ | cost: giá vốn tự tính | open: số dư đầu kỳ
+  date TEXT NOT NULL, debit TEXT NOT NULL, credit TEXT NOT NULL, amount REAL NOT NULL, description TEXT,
+  partner_id INTEGER, item_id INTEGER, qty REAL DEFAULT 0, debit_cash_id INTEGER, credit_cash_id INTEGER,
+  cp_group TEXT, bl_id INTEGER, kind TEXT  -- kind: revenue | vat_in | vat_out | cost | stock_in | stock_out ...
+);
+CREATE INDEX IF NOT EXISTS ix_journal_cd ON journal(company_id, date);
+CREATE INDEX IF NOT EXISTS ix_journal_v ON journal(voucher_id);
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY, company_id INTEGER, user_id INTEGER, action TEXT, detail TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+`);
+
+function tx(fn) {
+  db.exec('BEGIN');
+  try { const r = fn(); db.exec('COMMIT'); return r; }
+  catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
+module.exports = { db, tx };
