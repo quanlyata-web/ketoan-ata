@@ -543,6 +543,110 @@ function B02_DN(c, from, to, ver) {
   return { lines: S.map(([stt, name, code]) => ({ stt, name, code, value: r0(L[code]) })) };
 }
 
+// ===== TT24/2024 – Hành chính, sự nghiệp =====
+// B01/BCTC Báo cáo tình hình tài chính (phần mềm chưa theo dõi kỳ hạn: phải thu, phải trả trình bày ngắn hạn)
+function B01_BCTC(c, to) {
+  const pr = c.balByPartner(['131'], to), pp = c.balByPartner(['331'], to);
+  const pos = o => Object.values(o).filter(x => x > 0).reduce((a, b) => a + b, 0), neg = o => -Object.values(o).filter(x => x < 0).reduce((a, b) => a + b, 0);
+  const B = p => c.bal(p, to), Dpos = p => Math.max(0, B(p)), Cpos = p => Math.max(0, -B(p));
+  const leafBal = pfx => c.accounts.filter(a => a.code.startsWith(pfx) && !c.accounts.some(x => x.parent === a.code)).map(a => B([a.code]));
+  const sp = arr => arr.filter(x => x > 0).reduce((a, b) => a + b, 0), sn = arr => -arr.filter(x => x < 0).reduce((a, b) => a + b, 0);
+  const L = {}, S = (...k) => k.reduce((s, x) => s + (L[x] || 0), 0);
+  L['110'] = B(['111', '112', '113']);
+  L['121'] = B(['121']); L['122'] = B(['2293']); L['120'] = S('121', '122');
+  L['131'] = pos(pr); L['132'] = sp(leafBal('135')); L['133'] = pos(pp);
+  L['134'] = B(['136', '137', '141']) + sp(['138', '332', '333', '334', '336', '338'].flatMap(leafBal)); L['135'] = B(['2292']);
+  L['130'] = S('131', '132', '133', '134', '135');
+  L['141'] = B(['151', '152', '153', '154', '155', '156', '172']); L['142'] = B(['2291']); L['140'] = S('141', '142');
+  L['150'] = B(['133', '242']);
+  L['100'] = S('110', '120', '130', '140', '150');
+  L['171'] = 0; L['172'] = 0; L['170'] = 0; L['181'] = 0; L['182'] = 0; L['183'] = 0; L['184'] = 0; L['180'] = 0;
+  L['192'] = B(['2111']); L['193'] = B(['2141']); L['191'] = S('192', '193'); L['195'] = B(['2113']); L['196'] = B(['2143']); L['194'] = S('195', '196'); L['190'] = S('191', '194');
+  L['202'] = B(['2121']); L['203'] = B(['2151']); L['201'] = S('202', '203'); L['205'] = B(['2123']); L['206'] = B(['2153']); L['204'] = S('205', '206'); L['200'] = S('201', '204');
+  L['211'] = B(['2411', '2413']); L['212'] = B(['24121']); L['213'] = B(['24122']); L['210'] = S('211', '212', '213');
+  L['220'] = B(['248']);
+  L['160'] = S('170', '180', '190', '200', '210', '220'); L['230'] = S('100', '160');
+  L['251'] = neg(pp); L['252'] = neg(pr) + Cpos(['3387']); L['253'] = sn(leafBal('135')); L['254'] = -B(['341']); L['255'] = -B(['352']); L['256'] = -B(['353']);
+  L['257'] = sn(['138', '332', '333', '334', '336', '338'].flatMap(leafBal)) - Cpos(['3387']) - B(['348', '356', '372']);
+  L['250'] = S('251', '252', '253', '254', '255', '256', '257');
+  for (const k of ['261', '262', '263', '264', '265']) L[k] = 0; L['260'] = 0; L['240'] = S('250', '260');
+  L['281'] = -B(['411']); L['282'] = -B(['421']) - B(['5', '6', '7', '8', '9']); L['283'] = -B(['431']); L['284'] = -B(['468']); L['285'] = -B(['413']);
+  L['280'] = S('281', '282', '283', '284', '285'); L['290'] = S('240', '280');
+  const R = [
+    ['', 'TÀI SẢN', ''], ['A', 'TÀI SẢN NGẮN HẠN', '100'], ['I', 'Tiền và tương đương tiền', '110'],
+    ['II', 'Đầu tư tài chính ngắn hạn', '120'], ['1', 'Đầu tư tài chính ngắn hạn', '121'], ['2', 'Dự phòng tổn thất đầu tư tài chính ngắn hạn (*)', '122'],
+    ['III', 'Các khoản phải thu ngắn hạn', '130'], ['1', 'Phải thu của khách hàng ngắn hạn', '131'], ['2', 'Phải thu kinh phí được cấp', '132'], ['3', 'Trả trước cho người bán ngắn hạn', '133'], ['4', 'Các khoản phải thu ngắn hạn khác', '134'], ['5', 'Dự phòng phải thu ngắn hạn khó đòi (*)', '135'],
+    ['IV', 'Hàng tồn kho', '140'], ['1', 'Hàng tồn kho', '141'], ['2', 'Dự phòng giảm giá hàng tồn kho (*)', '142'], ['V', 'Tài sản ngắn hạn khác', '150'],
+    ['B', 'TÀI SẢN DÀI HẠN', '160'], ['I', 'Đầu tư tài chính dài hạn', '170'], ['1', 'Đầu tư tài chính dài hạn', '171'], ['2', 'Dự phòng tổn thất đầu tư tài chính dài hạn (*)', '172'],
+    ['II', 'Các khoản phải thu dài hạn', '180'], ['1', 'Phải thu của khách hàng dài hạn', '181'], ['2', 'Trả trước cho người bán dài hạn', '182'], ['3', 'Các khoản phải thu dài hạn khác', '183'], ['4', 'Dự phòng phải thu dài hạn khó đòi (*)', '184'],
+    ['III', 'Tài sản cố định của đơn vị', '190'], ['1', 'Tài sản cố định hữu hình', '191'], ['', '- Nguyên giá', '192'], ['', '- Khấu hao và hao mòn lũy kế (*)', '193'], ['2', 'Tài sản cố định vô hình', '194'], ['', '- Nguyên giá', '195'], ['', '- Khấu hao và hao mòn lũy kế (*)', '196'],
+    ['IV', 'Tài sản kết cấu hạ tầng đơn vị trực tiếp khai thác, sử dụng', '200'], ['1', 'Tài sản cố định hữu hình', '201'], ['', '- Nguyên giá', '202'], ['', '- Hao mòn lũy kế (*)', '203'], ['2', 'Tài sản cố định vô hình', '204'], ['', '- Nguyên giá', '205'], ['', '- Hao mòn lũy kế (*)', '206'],
+    ['V', 'Mua sắm, đầu tư xây dựng dở dang', '210'], ['1', 'Mua sắm, nâng cấp tài sản cố định', '211'], ['2', 'Đầu tư, xây dựng dở dang', '212'], ['3', 'Dự án, công trình đầu tư xây dựng đã bàn giao, chờ phê duyệt quyết toán', '213'],
+    ['VI', 'Tài sản dài hạn khác', '220'], ['', 'TỔNG CỘNG TÀI SẢN', '230'],
+    ['', 'NGUỒN VỐN', ''], ['A', 'NỢ PHẢI TRẢ', '240'], ['I', 'Nợ ngắn hạn', '250'], ['1', 'Phải trả người bán ngắn hạn', '251'], ['2', 'Các khoản nhận trước của khách hàng ngắn hạn', '252'], ['3', 'Các khoản nhận trước kinh phí được cấp', '253'], ['4', 'Phải trả nợ vay ngắn hạn', '254'], ['5', 'Dự phòng phải trả ngắn hạn', '255'], ['6', 'Các quỹ phải trả', '256'], ['7', 'Các khoản nợ phải trả ngắn hạn khác', '257'],
+    ['II', 'Nợ dài hạn', '260'], ['1', 'Phải trả người bán dài hạn', '261'], ['2', 'Các khoản nhận trước của khách hàng dài hạn', '262'], ['3', 'Phải trả nợ vay dài hạn', '263'], ['4', 'Dự phòng phải trả dài hạn', '264'], ['5', 'Các khoản nợ phải trả dài hạn khác', '265'],
+    ['B', 'TÀI SẢN THUẦN', '280'], ['1', 'Vốn góp', '281'], ['2', 'Thặng dư/thâm hụt lũy kế', '282'], ['3', 'Quỹ thuộc đơn vị', '283'], ['4', 'Kinh phí mang sang năm sau', '284'], ['5', 'Tài sản thuần khác', '285'],
+    ['', 'TỔNG CỘNG NGUỒN VỐN', '290'],
+  ];
+  return { lines: R.map(([stt, name, code]) => ({ stt, name, code, value: code ? r0(L[code]) : null })), balanced: Math.abs(L['230'] - L['290']) < 1, diff: r0(L['230'] - L['290']) };
+}
+// B02/BCTC Báo cáo kết quả hoạt động
+function B02_BCTC(c, from, to) {
+  const rows = c.period(from, to).filter(r => !is911(r));
+  const sum = p => rows.reduce((s, r) => s + (sw(r.debit, p) ? r.amount : 0) - (sw(r.credit, p) ? r.amount : 0), 0);
+  const L = {};
+  L['411'] = -sum(['511']); L['412'] = -sum(['512']); L['413'] = -sum(['514']); L['414'] = -sum(['515']); L['415'] = -sum(['518']);
+  L['417'] = -sum(['5311']); L['418'] = -sum(['5312']); L['416'] = -sum(['531']); L['419'] = -sum(['711']);
+  L['400'] = ['411', '412', '413', '414', '415', '416', '419'].reduce((s, k) => s + L[k], 0);
+  L['451'] = sum(['611']); L['452'] = sum(['612']); L['453'] = sum(['615']); L['454'] = sum(['632']); L['455'] = sum(['641']); L['456'] = sum(['642']); L['457'] = sum(['811']); L['458'] = sum(['812']);
+  L['450'] = ['451', '452', '453', '454', '455', '456', '457', '458'].reduce((s, k) => s + L[k], 0);
+  L['460'] = sum(['821']); L['500'] = L['400'] - L['450'] - L['460']; L['510'] = 0; L['520'] = L['500'] + L['510'];
+  L['521'] = 0; L['522'] = 0; L['525'] = L['520'] - L['521'] - L['522'];
+  const R = [
+    ['1', 'DOANH THU', '400'], ['1.1', 'Doanh thu từ kinh phí NSNN cấp', '411'], ['1.2', 'Doanh thu từ nhà tài trợ nước ngoài', '412'], ['1.3', 'Doanh thu từ phí được khấu trừ, để lại', '413'], ['1.4', 'Doanh thu tài chính', '414'], ['1.5', 'Doanh thu từ hoạt động nghiệp vụ', '415'],
+    ['1.6', 'Doanh thu từ hoạt động sản xuất kinh doanh, dịch vụ', '416'], ['', '- Doanh thu do đơn vị trực tiếp thu', '417'], ['', '- Doanh thu kinh phí cung cấp dịch vụ sự nghiệp công từ NSNN', '418'], ['1.7', 'Thu nhập khác', '419'],
+    ['2', 'CHI PHÍ', '450'], ['2.1', 'Chi phí hoạt động không giao tự chủ', '451'], ['2.2', 'Chi phí hoạt động giao tự chủ', '452'], ['2.3', 'Chi phí tài chính', '453'], ['2.4', 'Giá vốn hàng bán', '454'], ['2.5', 'Chi phí bán hàng', '455'],
+    ['2.6', 'Chi phí quản lý của hoạt động sản xuất kinh doanh, dịch vụ', '456'], ['2.7', 'Chi phí khác', '457'], ['2.8', 'Chi phí tài sản bàn giao', '458'],
+    ['3', 'CHI PHÍ THUẾ THU NHẬP DOANH NGHIỆP', '460'], ['4', 'KẾT QUẢ HOẠT ĐỘNG TRONG NĂM', '500'], ['5', 'ĐIỀU CHỈNH KẾT QUẢ HOẠT ĐỘNG DO CHI PHÍ GHI NHẬN NĂM NAY NHƯNG DOANH THU ĐÃ GHI NHẬN NĂM TRƯỚC', '510'],
+    ['6', 'THẶNG DƯ/THÂM HỤT TRONG NĂM', '520'], ['', '- Các khoản phân phối vào quỹ thuộc đơn vị', '521'], ['', '- Nguồn kinh phí mang sang năm sau', '522'], ['', '- Thặng dư không phân phối/thâm hụt chuyển năm sau', '525'],
+  ];
+  return { lines: R.map(([stt, name, code]) => ({ stt, name, code, value: r0(L[code]) })) };
+}
+// B01/BCQT Báo cáo quyết toán kinh phí hoạt động – lấy từ TK ngoài bảng 008 (NSNN), 012 (phí), 013 (nghiệp vụ)
+function BCQT(c, from, to) {
+  const rows = c.rows.filter(r => r.date <= to);
+  const inP = r => r.src === 'open' || (r.date >= from && r.date <= to);
+  const D = p => rows.filter(r => inP(r) && sw(r.debit, p)).reduce((s, r) => s + r.amount, 0);
+  const C = p => rows.filter(r => inP(r) && sw(r.credit, p)).reduce((s, r) => s + r.amount, 0);
+  const L = {};
+  // I. NSNN: 0081 năm trước, 0082 năm nay; tự chủ = 00812/00822, không tự chủ = 00811/00821; thực chi = ...2
+  L['102'] = D(['00812']); L['105'] = D(['00811']); L['101'] = L['102'] + L['105'];
+  L['109'] = D(['00822']); L['110'] = D(['00821']); L['108'] = L['109'] + L['110'];
+  L['112'] = L['102'] + L['109']; L['113'] = L['105'] + L['110']; L['111'] = L['112'] + L['113'];
+  L['115'] = C(['00812', '00822']); L['116'] = C(['00811', '00821']); L['114'] = L['115'] + L['116'];
+  L['118'] = C(['008122', '008222']); L['119'] = C(['008112', '008212']); L['117'] = L['118'] + L['119'];
+  L['121'] = 0; L['125'] = 0; L['120'] = 0;
+  L['130'] = L['112'] - L['118'] - L['121']; L['133'] = L['113'] - L['119'] - L['125']; L['129'] = L['130'] + L['133'];
+  // B. Phí được khấu trừ, để lại (TK 012)
+  L['166'] = D(['0121']); L['170'] = 0; L['173'] = D(['0122']); L['177'] = L['166'] + L['173']; L['180'] = C(['012']); L['183'] = 0; L['193'] = L['177'] - L['180'] - L['183'];
+  // C. Kinh phí hoạt động nghiệp vụ (TK 013)
+  L['197'] = D(['0131']); L['200'] = 0; L['203'] = D(['0132']); L['206'] = L['197'] + L['203']; L['209'] = C(['013']); L['212'] = 0; L['215'] = L['206'] - L['209'] - L['212'];
+  const R = [
+    ['A', 'NGUỒN NGÂN SÁCH NHÀ NƯỚC (TK 008)', ''], ['1', 'Số dư kinh phí năm trước chuyển sang', '101'], ['1.1', 'Kinh phí được giao tự chủ', '102'], ['1.2', 'Kinh phí không được giao tự chủ', '105'],
+    ['2', 'Dự toán được giao trong năm', '108'], ['', '- Kinh phí được giao tự chủ', '109'], ['', '- Kinh phí không được giao tự chủ', '110'],
+    ['3', 'Tổng số được sử dụng trong năm', '111'], ['', '- Kinh phí được giao tự chủ', '112'], ['', '- Kinh phí không được giao tự chủ', '113'],
+    ['4', 'Kinh phí thực nhận trong năm', '114'], ['', '- Kinh phí được giao tự chủ', '115'], ['', '- Kinh phí không được giao tự chủ', '116'],
+    ['5', 'Kinh phí đề nghị quyết toán', '117'], ['', '- Kinh phí được giao tự chủ', '118'], ['', '- Kinh phí không được giao tự chủ', '119'],
+    ['6', 'Kinh phí giảm trong năm', '120'], ['6.1', 'Kinh phí được giao tự chủ', '121'], ['6.2', 'Kinh phí không được giao tự chủ', '125'],
+    ['7', 'Số dư kinh phí được phép chuyển sang năm sau sử dụng và quyết toán', '129'], ['7.1', 'Kinh phí được giao tự chủ', '130'], ['7.2', 'Kinh phí không được giao tự chủ', '133'],
+    ['B', 'NGUỒN PHÍ ĐƯỢC KHẤU TRỪ, ĐỂ LẠI (TK 012)', ''], ['1', 'Số dư kinh phí chưa sử dụng năm trước chuyển sang', '166'], ['2', 'Dự toán được giao trong năm', '170'], ['3', 'Số thu được trong năm', '173'],
+    ['4', 'Tổng số kinh phí được sử dụng trong năm', '177'], ['5', 'Số kinh phí đã sử dụng đề nghị quyết toán', '180'], ['6', 'Kinh phí giảm trong năm', '183'], ['7', 'Số dư kinh phí được phép chuyển sang năm sau sử dụng và quyết toán', '193'],
+    ['C', 'NGUỒN KINH PHÍ HOẠT ĐỘNG NGHIỆP VỤ (TK 013)', ''], ['1', 'Số dư kinh phí chưa sử dụng năm trước chuyển sang', '197'], ['2', 'Dự toán được giao trong năm', '200'], ['3', 'Số thu được trong năm', '203'],
+    ['4', 'Tổng số kinh phí được sử dụng trong năm', '206'], ['5', 'Số kinh phí đã sử dụng đề nghị quyết toán', '209'], ['6', 'Kinh phí giảm trong năm', '212'], ['7', 'Số dư kinh phí được phép chuyển sang năm sau sử dụng và quyết toán', '215'],
+  ];
+  return { lines: R.map(([stt, name, code]) => ({ stt, name, code, value: code ? r0(L[code]) : null })) };
+}
+
 // Danh mục sổ theo chế độ và nhóm
 const TT58_BOOKS = {
   1: ['S1'], 2: ['S2a', 'S2b', 'S2c', 'S2d'], 3: ['S3a', 'S3b'], 4: ['S2b', 'S2c', 'S2d', 'S3b'],
@@ -562,6 +666,16 @@ function bookList(company) {
     books.push({ key: 'B02_DNSN', name: 'B02-DNSN Báo cáo kết quả hoạt động kinh doanh', required: fin, optional: !fin });
     return books;
   }
+  if (company.regime === 'TT24') return [
+    { key: 'NKC', name: 'Sổ Nhật ký chung', required: true }, { key: 'SOCAI', name: 'Sổ Cái (kể cả TK ngoài bảng 008, 012, 013...)', required: true },
+    { key: 'TIEN', name: 'Sổ quỹ tiền mặt / Sổ tiền gửi ngân hàng, kho bạc', required: true }, { key: 'KHO', name: 'Sổ chi tiết nguyên liệu, vật liệu, công cụ, dụng cụ, sản phẩm, hàng hóa', required: true },
+    { key: 'CONGNO', name: 'Sổ chi tiết thanh toán với người mua, người bán', required: true },
+    { key: 'THCP', name: 'Sổ chi phí theo đối tượng tập hợp chi phí', required: false },
+    { key: 'CDTK', name: 'Bảng cân đối tài khoản (gồm TK ngoài bảng)', required: true },
+    { key: 'B01_BCTC', name: 'B01/BCTC Báo cáo tình hình tài chính', required: true },
+    { key: 'B02_BCTC', name: 'B02/BCTC Báo cáo kết quả hoạt động', required: true },
+    { key: 'BCQT', name: 'B01/BCQT Báo cáo quyết toán kinh phí hoạt động', required: true },
+  ];
   if (['TT99', 'TT200'].includes(company.regime)) return [
     { key: 'NKC', name: 'S03a-DN Sổ Nhật ký chung', required: true }, { key: 'SOCAI', name: 'S03b-DN Sổ Cái', required: true },
     { key: 'TIEN', name: 'S07-DN Sổ quỹ tiền mặt / S08-DN Sổ tiền gửi ngân hàng', required: true }, { key: 'KHO', name: 'S10-DN Sổ chi tiết vật liệu, dụng cụ, sản phẩm, hàng hóa', required: true },
@@ -591,6 +705,7 @@ function run(companyId, key, q) {
     B01_DNSN: () => B01_DNSN(c, to), B02_DNSN: () => B02_DNSN(c, from, to),
     NKC: () => nhatKyChung(c, from, to), SOCAI: () => soCai(c, q.account || '111', from, to), CDTK: () => bangCanDoiTK(c, from, to),
     B01_DNN: () => B01_DNN(c, to), B02_DNN: () => B02_DNN(c, from, to),
+    B01_BCTC: () => B01_BCTC(c, to), B02_BCTC: () => B02_BCTC(c, from, to), BCQT: () => BCQT(c, from, to),
     B01_DN: () => B01_DN(c, to, c.company.regime), B02_DN: () => B02_DN(c, from, to, c.company.regime),
   };
   if (!map[key]) throw new Error('Không có mẫu sổ này');
@@ -599,7 +714,8 @@ function run(companyId, key, q) {
 
 function dashboard(companyId, from, to) {
   const c = new Ctx(companyId);
-  const p = pnl(c, from, to);
+  let p = pnl(c, from, to);
+  if (c.company.regime === 'TT24') { const v = Object.fromEntries(B02_BCTC(c, from, to).lines.map(l => [l.code, l.value])); p = { rev: v['400'], giamtru: 0, totalCp: v['450'] + v['460'], profit: v['520'] }; }
   const cash = soTien(c, from, to);
   const cn = soCongNo(c, from, to);
   return {

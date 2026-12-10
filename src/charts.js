@@ -132,12 +132,79 @@ const TT99_ADD = [
 const TT99 = TT200.filter(a => !TT99_DROP.has(a[0])).map(a => TT99_RENAME[a[0]] ? [a[0], TT99_RENAME[a[0]], a[2], a[3]] : a)
   .concat(TT99_ADD).sort((a, b) => a[0].localeCompare(b[0]));
 
+// ===== Hệ thống tài khoản theo Phụ lục II Thông tư 24/2024/TT-BTC (HCSN, hiệu lực 01/01/2025, thay TT 107/2017) =====
+// Loại 0: tài khoản ngoài bảng – ghi đơn (chỉ ghi Nợ hoặc chỉ ghi Có)
+const TT24 = [
+  ['111','Tiền mặt',null,'D'],['1111','Tiền Việt Nam','111','D'],['1112','Ngoại tệ','111','D'],
+  ['112','Tiền gửi Ngân hàng, Kho bạc',null,'D'],['1121','Tiền Việt Nam','112','D'],['1122','Ngoại tệ','112','D'],
+  ['113','Tiền đang chuyển',null,'D'],
+  ['121','Đầu tư tài chính',null,'D'],['1211','Đầu tư nắm giữ đến ngày đáo hạn','121','D'],['1212','Đầu tư góp vốn vào đơn vị khác','121','D'],['1218','Đầu tư khác','121','D'],
+  ['131','Phải thu khách hàng',null,'L'],
+  ['133','Thuế GTGT được khấu trừ',null,'D'],['1331','Thuế GTGT được khấu trừ của hàng hóa, dịch vụ','133','D'],['1332','Thuế GTGT được khấu trừ của TSCĐ','133','D'],
+  ['135','Phải thu kinh phí được cấp',null,'L'],['1351','Phải thu từ ngân sách nhà nước','135','L'],['1352','Phải thu từ nhà tài trợ','135','L'],['1353','Phải thu từ đơn vị kế toán cấp trên','135','L'],
+  ['136','Phải thu nội bộ đơn vị kế toán',null,'D'],
+  ['137','Phải thu nhận ủy quyền, ủy thác chi trả',null,'D'],['1371','Phải thu kinh phí ủy quyền từ ngân sách nhà nước','137','D'],['1378','Phải thu ủy thác, ủy quyền từ đối tượng khác','137','D'],
+  ['138','Phải thu khác',null,'L'],['1381','Tài sản thiếu chờ xử lý','138','D'],['1382','Chi hoạt động liên doanh, liên kết chờ phân bổ','138','D'],['1383','Phải thu phí, lệ phí','138','D'],['1384','Phải thu bán hàng dự trữ quốc gia','138','D'],['1385','Phải thu tiền lãi','138','D'],['1388','Phải thu khác','138','L'],
+  ['141','Tạm ứng',null,'D'],['1411','Tạm ứng với người lao động','141','D'],['1412','Tạm ứng với đầu mối chi tiêu','141','D'],
+  ['151','Hàng mua đang đi đường',null,'D'],['152','Nguyên liệu, vật liệu',null,'D'],['153','Công cụ, dụng cụ',null,'D'],
+  ['154','Chi phí sản xuất kinh doanh, dịch vụ dở dang',null,'D'],['155','Sản phẩm',null,'D'],['156','Hàng hóa',null,'D'],
+  ['172','Hàng dự trữ quốc gia',null,'D'],['1721','Hàng dự trữ quốc gia đang đi đường','172','D'],['1722','Hàng dự trữ quốc gia trực tiếp bảo quản','172','D'],['1723','Hàng dự trữ quốc gia thuê bảo quản','172','D'],['1724','Hàng dự trữ quốc gia tạm xuất','172','D'],
+  ['211','Tài sản cố định của đơn vị',null,'D'],['2111','Tài sản cố định hữu hình','211','D'],['2113','Tài sản cố định vô hình','211','D'],
+  ['212','Tài sản kết cấu hạ tầng đơn vị trực tiếp khai thác, sử dụng',null,'D'],['2121','Tài sản cố định hữu hình','212','D'],['2123','Tài sản cố định vô hình','212','D'],
+  ['214','Khấu hao và hao mòn lũy kế tài sản cố định của đơn vị',null,'C'],['2141','Khấu hao và hao mòn lũy kế TSCĐ hữu hình','214','C'],['2143','Khấu hao và hao mòn lũy kế TSCĐ vô hình','214','C'],
+  ['215','Hao mòn lũy kế tài sản kết cấu hạ tầng đơn vị trực tiếp khai thác, sử dụng',null,'C'],['2151','Hao mòn lũy kế TSCĐ hữu hình','215','C'],['2153','Hao mòn lũy kế TSCĐ vô hình','215','C'],
+  ['229','Dự phòng tổn thất tài sản',null,'C'],['2291','Dự phòng giảm giá hàng tồn kho','229','C'],['2292','Dự phòng phải thu khó đòi','229','C'],['2293','Dự phòng tổn thất đầu tư','229','C'],
+  ['241','Mua sắm, đầu tư xây dựng dở dang',null,'D'],['2411','Mua sắm tài sản cố định','241','D'],['2412','Đầu tư xây dựng dở dang','241','D'],['24121','Chi phí đầu tư xây dựng','2412','D'],['24122','Chi phí đầu tư xây dựng chờ phê duyệt quyết toán','2412','D'],['2413','Nâng cấp tài sản cố định','241','D'],
+  ['242','Chi phí trả trước',null,'D'],['248','Đặt cọc, ký quỹ, ký cược',null,'D'],
+  ['331','Phải trả cho người bán',null,'L'],
+  ['332','Các khoản phải nộp theo lương',null,'C'],['3321','Bảo hiểm xã hội','332','C'],['3322','Bảo hiểm y tế','332','C'],['3323','Bảo hiểm thất nghiệp','332','C'],['3324','Kinh phí công đoàn','332','C'],
+  ['333','Các khoản phải nộp nhà nước',null,'L'],['3331','Thuế GTGT phải nộp','333','C'],['33311','Thuế GTGT đầu ra','3331','C'],['33312','Thuế GTGT hàng nhập khẩu','3331','C'],
+  ['3332','Phí, lệ phí','333','C'],['3334','Thuế thu nhập doanh nghiệp','333','L'],['3335','Thuế thu nhập cá nhân','333','C'],['3337','Thuế khác','333','C'],['3338','Các khoản phải nộp nhà nước khác','333','C'],
+  ['334','Phải trả người lao động',null,'L'],['336','Phải trả nội bộ đơn vị kế toán',null,'C'],
+  ['338','Phải trả khác',null,'L'],['3381','Tài sản thừa chờ xử lý','338','C'],['3382','Thu hoạt động liên doanh, liên kết chờ phân bổ','338','C'],['3383','Thu phí, lệ phí','338','C'],['3387','Doanh thu nhận trước','338','C'],['3388','Phải trả khác','338','L'],
+  ['341','Phải trả nợ vay',null,'C'],['348','Nhận đặt cọc, ký quỹ, ký cược',null,'C'],['352','Dự phòng phải trả',null,'C'],
+  ['353','Các quỹ phải trả',null,'C'],['3531','Quỹ bổ sung thu nhập','353','C'],['3532','Quỹ khen thưởng','353','C'],['3533','Quỹ phúc lợi','353','C'],['35331','Quỹ phúc lợi','3533','C'],['35332','Quỹ phúc lợi hình thành tài sản','3533','C'],['3534','Quỹ dự phòng ổn định thu nhập','353','C'],['3538','Các quỹ phải trả khác','353','C'],
+  ['356','Kinh phí điều hòa tập trung',null,'C'],['372','Kinh phí dự trữ quốc gia',null,'C'],
+  ['411','Vốn góp',null,'C'],['413','Chênh lệch tỷ giá hối đoái',null,'L'],['421','Thặng dư (thâm hụt) lũy kế',null,'L'],
+  ['431','Các quỹ thuộc đơn vị',null,'C'],['4311','Quỹ phát triển hoạt động sự nghiệp','431','C'],['4318','Quỹ khác thuộc đơn vị','431','C'],
+  ['468','Nguồn kinh phí mang sang năm sau',null,'C'],['4681','Kinh phí cải cách tiền lương','468','C'],['4688','Kinh phí khác','468','C'],
+  ['511','Doanh thu từ kinh phí NSNN cấp',null,'C'],['512','Doanh thu từ nhà tài trợ nước ngoài',null,'C'],['5121','Doanh thu viện trợ nước ngoài','512','C'],['5122','Doanh thu vay nợ nước ngoài','512','C'],
+  ['514','Doanh thu từ phí được khấu trừ, để lại',null,'C'],['515','Doanh thu tài chính',null,'C'],['518','Doanh thu từ hoạt động nghiệp vụ',null,'C'],
+  ['531','Doanh thu từ hoạt động sản xuất kinh doanh, dịch vụ',null,'C'],['5311','Doanh thu do đơn vị trực tiếp thu','531','C'],['5312','Doanh thu kinh phí cung cấp dịch vụ sự nghiệp công từ NSNN','531','C'],
+  ['611','Chi phí hoạt động không giao tự chủ',null,'D'],['6111','Chi phí tiền lương, tiền công và chi phí khác cho người lao động','611','D'],['6112','Chi phí vật tư và dịch vụ đã sử dụng','611','D'],['6113','Chi phí hao mòn tài sản cố định','611','D'],['6118','Chi phí khác của hoạt động không giao tự chủ','611','D'],
+  ['612','Chi phí hoạt động giao tự chủ',null,'D'],['6121','Chi phí tiền lương, tiền công và chi phí khác cho người lao động','612','D'],['6122','Chi phí vật tư và dịch vụ đã sử dụng','612','D'],['6123','Chi phí hao mòn tài sản cố định','612','D'],['6128','Chi phí khác của hoạt động giao tự chủ','612','D'],
+  ['615','Chi phí tài chính',null,'D'],['632','Giá vốn hàng bán',null,'D'],['641','Chi phí bán hàng',null,'D'],
+  ['642','Chi phí quản lý hoạt động sản xuất kinh doanh, dịch vụ',null,'D'],['6421','Chi phí tiền lương, tiền công và chi phí khác cho người lao động','642','D'],['6422','Chi phí vật tư và dịch vụ đã sử dụng','642','D'],['6423','Chi phí hao mòn/khấu hao tài sản cố định','642','D'],['6428','Chi phí khác của hoạt động quản lý sản xuất kinh doanh, dịch vụ','642','D'],
+  ['711','Thu nhập khác',null,'C'],['811','Chi phí khác',null,'D'],['812','Chi phí tài sản bàn giao',null,'D'],['821','Chi phí thuế thu nhập doanh nghiệp',null,'D'],
+  ['911','Xác định kết quả',null,'L'],
+  // Tài khoản ngoài bảng
+  ['001','Tài sản đi thuê, mượn',null,'D'],['002','Tài sản nhận giữ hộ, nhận gia công',null,'D'],['003','Công cụ, dụng cụ đang sử dụng',null,'D'],['004','Ngoại tệ các loại',null,'D'],
+  ['005','Lệnh chi tiền tạm ứng',null,'D'],['0051','Năm trước','005','D'],['00511','Kinh phí hoạt động','0051','D'],['00513','Kinh phí chi đầu tư','0051','D'],['00514','Kinh phí chi dự trữ quốc gia','0051','D'],
+  ['0052','Năm nay','005','D'],['00521','Kinh phí hoạt động','0052','D'],['00523','Kinh phí chi đầu tư','0052','D'],['00524','Kinh phí chi dự trữ quốc gia','0052','D'],
+  ['006','Dự toán vay nợ nước ngoài',null,'D'],['0061','Năm trước','006','D'],['0062','Năm nay','006','D'],
+  ['007','Dự toán viện trợ không hoàn lại',null,'D'],['0071','Năm trước','007','D'],['0072','Năm nay','007','D'],
+  ['008','Dự toán chi hoạt động',null,'D'],['0081','Năm trước','008','D'],
+  ['00811','Dự toán không giao tự chủ','0081','D'],['008111','Tạm ứng','00811','D'],['008112','Thực chi','00811','D'],
+  ['00812','Dự toán giao tự chủ','0081','D'],['008121','Tạm ứng','00812','D'],['008122','Thực chi','00812','D'],
+  ['0082','Năm nay','008','D'],
+  ['00821','Dự toán không giao tự chủ','0082','D'],['008211','Tạm ứng','00821','D'],['008212','Thực chi','00821','D'],
+  ['00822','Dự toán giao tự chủ','0082','D'],['008221','Tạm ứng','00822','D'],['008222','Thực chi','00822','D'],
+  ['009','Dự toán chi đầu tư',null,'D'],['0091','Năm trước','009','D'],['00911','Tạm ứng','0091','D'],['00912','Thực chi','0091','D'],
+  ['0092','Năm nay','009','D'],['00921','Tạm ứng','0092','D'],['00922','Thực chi','0092','D'],['0093','Năm sau','009','D'],['00931','Tạm ứng','0093','D'],['00932','Thực chi','0093','D'],
+  ['010','Dự toán chi dự trữ quốc gia',null,'D'],['0101','Năm trước','010','D'],['01011','Tạm ứng','0101','D'],['01012','Thực chi','0101','D'],['0102','Năm nay','010','D'],['01021','Tạm ứng','0102','D'],['01022','Thực chi','0102','D'],
+  ['011','Kinh phí ngân sách cấp bằng tiền',null,'D'],['0111','Năm trước','011','D'],['01111','Kinh phí hoạt động không giao tự chủ','0111','D'],['01112','Kinh phí hoạt động giao tự chủ','0111','D'],['01113','Kinh phí chi đầu tư','0111','D'],['01114','Kinh phí chi dự trữ quốc gia','0111','D'],
+  ['0112','Năm nay','011','D'],['01121','Kinh phí hoạt động không giao tự chủ','0112','D'],['01122','Kinh phí hoạt động giao tự chủ','0112','D'],['01123','Kinh phí chi đầu tư','0112','D'],['01124','Kinh phí chi dự trữ quốc gia','0112','D'],
+  ['0113','Năm sau','011','D'],['01133','Kinh phí chi đầu tư','0113','D'],
+  ['012','Phí được khấu trừ, để lại',null,'D'],['0121','Năm trước','012','D'],['0122','Năm nay','012','D'],
+  ['013','Kinh phí hoạt động nghiệp vụ',null,'D'],['0131','Năm trước','013','D'],['0132','Năm nay','013','D'],
+];
+
 const REGIMES = {
   TT58:  { name: 'TT 58/2026/TT-BTC – DN siêu nhỏ', chart: TT133, ready: true, accounts_visible: false },
   TT133: { name: 'TT 133/2016/TT-BTC – DN nhỏ và vừa', chart: TT133, ready: true, accounts_visible: true },
   TT99:  { name: 'TT 99/2025/TT-BTC – Chế độ kế toán DN', chart: TT99, ready: true, accounts_visible: true },
   TT200: { name: 'TT 200/2014/TT-BTC – hết hiệu lực từ 01/01/2026 (chỉ dữ liệu năm 2025 trở về trước)', chart: TT200, ready: true, accounts_visible: true, max_date: '2025-12-31' },
-  TT24:  { name: 'TT 24/2024/TT-BTC – Hành chính, sự nghiệp', chart: null, ready: false, accounts_visible: true },
+  TT24:  { name: 'TT 24/2024/TT-BTC – Hành chính, sự nghiệp', chart: TT24, ready: true, accounts_visible: true },
 };
 
 // Tài khoản mặc định theo nghiệp vụ (dùng cho cả TT58 ẩn và TT133)
@@ -155,8 +222,10 @@ const MAP = {
 const MAP_OVERRIDE = {
   TT99: { sell_exp: '6418', admin_exp: '6428', svc_exp: '6427' },
   TT200: { sell_exp: '6418', admin_exp: '6428', svc_exp: '6427' },
+  TT24: { ins: '3321', loan: '341', capital: '411', retained: '421', funds: '4311', other_tax: '3337', fee: '3332', prepaid: '242',
+    rev_goods: '5311', rev_fg: '5311', rev_service: '5311', rev_other: '5311', fin_exp: '615', sell_exp: '641', admin_exp: '6122', svc_exp: '6122', advance: '1411' },
 };
-const mapFor = regime => ({ ...MAP, svc_exp: MAP.admin_exp, ...(MAP_OVERRIDE[regime] || {}) });
+const mapFor = regime => ({ ...MAP, svc_exp: MAP.admin_exp, rev_other: '5118', ...(MAP_OVERRIDE[regime] || {}) });
 
 // Nhóm chi phí theo mẫu S2b-DNSN (TT58/2026)
 const CP_GROUPS = {
@@ -177,4 +246,4 @@ const DEFAULT_LINES = [
   ['Hoạt động kinh doanh khác', 2, 0.5],
 ];
 
-module.exports = { TT133, TT200, TT99, REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES };
+module.exports = { TT133, TT200, TT99, TT24, REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES };

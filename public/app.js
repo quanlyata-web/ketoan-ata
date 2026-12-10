@@ -122,11 +122,11 @@ on(/^\/hachtoan\/?(\w*)$/, async (tab) => {
   tab = HT_TABS.some(t => t[0] === tab) ? tab : 'BR';
   if (tab !== 'KC') return voucherList(HT_TABS.find(t => t[0] === tab)[2], '/hachtoan/' + tab, htTabs(tab));
   const tt58 = isTT58();
-  const key = tt58 ? 'B02_DNSN' : (['TT99', 'TT200'].includes(S.meta.company.regime) ? 'B02_DN' : 'B02_DNN');
+  const key = tt58 ? 'B02_DNSN' : S.meta.company.regime === 'TT24' ? 'B02_BCTC' : (['TT99', 'TT200'].includes(S.meta.company.regime) ? 'B02_DN' : 'B02_DNN');
   const r = await api('GET', C(`/reports/${key}?from=${Q.from}&to=${Q.to}`));
   const kcs = await api('GET', C(`/vouchers?type=KHAC&from=${Q.from}&to=${Q.to}&q=${encodeURIComponent('Kết chuyển')}`));
   page('/hachtoan/KC', `${htTabs('KC')}<div class="toolbar">${periodPicker()}<button id="ref">Xem</button></div>
-    <div class="card"><h2 style="margin-top:0">Kết quả kinh doanh ${tt58 ? 'tạm tính ' : ''}từ ${dvn(Q.from)} đến ${dvn(Q.to)}</h2>
+    <div class="card"><h2 style="margin-top:0">${S.meta.company.regime === 'TT24' ? 'Kết quả hoạt động' : 'Kết quả kinh doanh'} ${tt58 ? 'tạm tính ' : ''}từ ${dvn(Q.from)} đến ${dvn(Q.to)}</h2>
     <table><tr><th>STT</th><th>Chỉ tiêu</th><th>Mã số</th><th>Số tiền</th></tr>${r.data.lines.map(l => tr([[esc(l.stt), 'c'], esc(l.name), [l.code, 'c'], [fmt0(l.value), 'n']], ['20', '60', '03'].includes(l.code) ? 'b' : '')).join('')}</table></div>
     ${tt58 ? `<div class="card"><p>Doanh nghiệp áp dụng <b>TT 58/2026/TT-BTC</b> không dùng tài khoản kế toán, nên không cần bút toán kết chuyển. Phần mềm tự xác định kết quả kinh doanh và lên Sổ S2b-DNSN, B02-DNSN theo kỳ đã chọn.</p><a class="btn" href="#/report/B02_DNSN">Mở B02-DNSN</a></div>`
     : `<div class="card"><p class="mut">Bút toán kết chuyển gồm: khấu trừ thuế GTGT (Nợ 33311 / Có 1331), ${['TT99', 'TT200'].includes(S.meta.company.regime) ? 'kết chuyển chi phí sản xuất (TK 621, 622, 623, 627) sang TK 154 theo từng đối tượng THCP, ' : ''}kết chuyển doanh thu, thu nhập, chi phí (TK loại 5, 6, 7, 8) sang TK 911 và kết chuyển lãi/lỗ sang TK 4212. Thực hiện cuối tháng, quý hoặc năm, sau khi đã hạch toán đủ chứng từ và trước khi khóa sổ.</p>
@@ -210,7 +210,7 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
     const it = items.find(x => x.id == l.item_id), stk = stocked(it);
     if (T === 'BAN') {
       l.account = l.account || cashCode() || '131';
-      l.account2 = l.account2 || (it ? ({ HH: '5111', TP: '5112', DV: '5113' }[it.kind] || '5118') : '5113');
+      l.account2 = l.account2 || (it ? ({ HH: m.map.rev_goods, TP: m.map.rev_fg, DV: m.map.rev_service }[it.kind] || m.map.rev_other) : m.map.rev_service);
       if (!l.debit_partner_id && !/^11/.test(l.account)) l.debit_partner_id = hdrPartner();
       if (stk && !l.credit_wh_id) l.credit_wh_id = defWh(it);
     } else if (T === 'MUA') {
@@ -393,10 +393,10 @@ on(/^\/report\/(\w+)$/, async (key) => {
     : ['S2c', 'KHO'].includes(key) ? `<div><label>Mặt hàng</label><select id="ritem">${opts(S.meta.items.filter(i => i.kind !== 'DV'), 'id', i => `${i.code} – ${i.name}`, RQ.item_id, 'Tất cả')}</select></div><div><label>Kho</label><select id="rwh">${opts(S.meta.whs, 'id', 'name', RQ.wh_id, 'Tất cả')}</select></div>` : '';
   page('/reports', `<div class="toolbar">${periodPicker()}${extra}<button id="ref" class="pri">Xem</button><button id="prn">In</button><button id="xls">Xuất Excel</button><a class="btn" href="#/reports">Danh sách sổ</a></div>
     <div class="card" id="rpt">
-      <div class="print-head"><div><b>Đơn vị:</b> ${esc(co.name)}<br><b>Địa chỉ:</b> ${esc(co.address || '')}<br><b>MST:</b> ${esc(co.tax_code || '')}</div><div style="text-align:right"><b>Mẫu số ${esc(code)}</b><br><i>(Kèm theo ${({ TT58: 'Thông tư số 58/2026/TT-BTC ngày 25/5/2026', TT133: 'Thông tư số 133/2016/TT-BTC ngày 26/8/2016', TT99: 'Thông tư số 99/2025/TT-BTC ngày 27/10/2025', TT200: 'Thông tư số 200/2014/TT-BTC ngày 22/12/2014' })[co.regime] || ''} của Bộ Tài chính)</i></div></div>
+      <div class="print-head"><div><b>Đơn vị:</b> ${esc(co.name)}<br><b>Địa chỉ:</b> ${esc(co.address || '')}<br><b>MST:</b> ${esc(co.tax_code || '')}</div><div style="text-align:right"><b>Mẫu số ${esc(code)}</b><br><i>(Kèm theo ${({ TT58: 'Thông tư số 58/2026/TT-BTC ngày 25/5/2026', TT133: 'Thông tư số 133/2016/TT-BTC ngày 26/8/2016', TT99: 'Thông tư số 99/2025/TT-BTC ngày 27/10/2025', TT200: 'Thông tư số 200/2014/TT-BTC ngày 22/12/2014', TT24: 'Thông tư số 24/2024/TT-BTC ngày 17/4/2024' })[co.regime] || ''} của Bộ Tài chính)</i></div></div>
       <div class="rpt-title"><h2>${esc(rest.join(' ') || code)}</h2><div>${key.startsWith('B01') ? `Tại ngày ${dvn(Q.to)}` : `Từ ngày ${dvn(Q.from)} đến ngày ${dvn(Q.to)}`}</div><div class="mut">Đơn vị tính: đồng</div></div>
       ${renderReport(key, r.data, prev?.data)}
-      <div class="signs"><div><b>NGƯỜI LẬP BIỂU</b><br><i>(Ký, họ tên)</i></div><div><b>${co.regime === 'TT58' ? 'NGƯỜI PHỤ TRÁCH KẾ TOÁN' : 'KẾ TOÁN TRƯỞNG'}</b><br><i>(Ký, họ tên)</i><br><br><br><br>${esc(co.chief_accountant || '')}</div><div>Ngày ... tháng ... năm ...<br><b>NGƯỜI ĐẠI DIỆN THEO PHÁP LUẬT</b><br><i>(Ký, họ tên, đóng dấu)</i><br><br><br>${esc(co.legal_rep || '')}</div></div>
+      <div class="signs"><div><b>NGƯỜI LẬP BIỂU</b><br><i>(Ký, họ tên)</i></div><div><b>${co.regime === 'TT58' ? 'NGƯỜI PHỤ TRÁCH KẾ TOÁN' : 'KẾ TOÁN TRƯỞNG'}</b><br><i>(Ký, họ tên)</i><br><br><br><br>${esc(co.chief_accountant || '')}</div><div>Ngày ... tháng ... năm ...<br><b>${co.regime === 'TT24' ? 'THỦ TRƯỞNG ĐƠN VỊ' : 'NGƯỜI ĐẠI DIỆN THEO PHÁP LUẬT'}</b><br><i>(Ký, họ tên, đóng dấu)</i><br><br><br>${esc(co.legal_rep || '')}</div></div>
     </div>`);
   bindPeriod(() => route());
   if ($('#racc')) $('#racc').onchange = e => RQ.account = e.target.value;
@@ -462,11 +462,11 @@ function renderReport(key, d, prev) {
   if (key === 'S4d') {
     return `<table><tr><th>Số hiệu</th><th>Ngày</th><th>Diễn giải</th><th>Tăng trong kỳ</th><th>Giảm trong kỳ</th><th>Số dư</th></tr>${d.groups.map(g => tr([[`<b>${esc(g.name)}</b>`, '', 6]]) + tr([['Số dư đầu kỳ', '', 5], N(g.open)], 'sub') + g.rows.map(x => tr([esc(x.so), [dvn(x.ngay), 'c'], esc(x.dien_giai), N(x.tang), N(x.giam), N(x.so_du)])).join('') + tr([['Số dư cuối kỳ', '', 5], N(g.close)], 'b')).join('')}</table>`;
   }
-  if (key.startsWith('B0')) {
+  if (key.startsWith('B0') || key === 'BCQT') {
     const pv = prev ? Object.fromEntries(prev.lines.map(l => [l.code, l.value])) : null;
     const isB01 = key.startsWith('B01');
     return `${d.balanced === false ? `<p class="tag warn">Tổng tài sản lệch tổng nguồn vốn ${fmt0(d.diff)} – kiểm tra số dư đầu kỳ</p>` : ''}<table><tr><th>STT</th><th>Chỉ tiêu</th><th>Mã số</th><th>${isB01 ? 'Số cuối kỳ' : 'Kỳ này'}</th>${isB01 ? '<th>Số đầu kỳ</th>' : ''}</tr>
-      ${d.lines.map(l => tr([[esc(l.stt), 'c'], esc(l.name), [l.code, 'c'], l.value === null ? '' : [fmt0(l.value), 'n'], ...(isB01 ? [l.value === null ? '' : [fmt0(pv?.[l.code]), 'n']] : [])], /^(TÀI|NGUỒN|TỔNG|[A-Z]{1,4}$)/.test(l.name) || /^[A-Z]+$/.test(l.stt) || ['200', '500', '300', '400', '60', '20', '270', '280', '440'].includes(l.code) ? 'b' : '')).join('')}</table>`;
+      ${d.lines.map(l => tr([[esc(l.stt), 'c'], esc(l.name), [l.code, 'c'], l.value === null ? '' : [fmt0(l.value), 'n'], ...(isB01 ? [l.value === null ? '' : [fmt0(pv?.[l.code]), 'n']] : [])], /^(TÀI|NGUỒN|TỔNG|[A-Z]{1,4}$)/.test(l.name) || /^[A-Z]+$/.test(l.stt) || ['200', '500', '300', '400', '60', '20', '270', '280', '440', '100', '160', '230', '240', '290', '450', '520'].includes(l.code) ? 'b' : '')).join('')}</table>`;
   }
   if (key === 'NKC') {
     return `<table><tr><th>Số hiệu</th><th>Ngày</th><th>Diễn giải</th><th>TK Nợ</th><th>TK Có</th><th>Số tiền</th><th>Đối tượng Nợ</th><th>Đối tượng Có</th><th>Kho Nợ</th><th>Kho Có</th><th>Đối tượng THCP</th></tr>${d.map(x => tr([esc(x.so), [dvn(x.ngay), 'c'], esc(x.dien_giai), [x.no, 'c'], [x.co, 'c'], N(x.so_tien), esc(x.dt_no), esc(x.dt_co), esc(x.kho_no), esc(x.kho_co), esc(x.thcp)])).join('')}${tr([['Cộng phát sinh', '', 5], N(d.reduce((s, x) => s + x.so_tien, 0)), ['', '', 5]], 'b')}</table>`;
@@ -478,10 +478,12 @@ function renderReport(key, d, prev) {
     return `<h2>Tài khoản ${d.account} – ${esc(d.name)}</h2><table><tr><th>Số hiệu</th><th>Ngày</th><th>Diễn giải</th><th>TK đối ứng</th><th>Nợ</th><th>Có</th><th>Số dư</th></tr>${tr([['Số dư đầu kỳ', '', 6], N(d.open)], 'sub')}${d.rows.map(x => tr([esc(x.so), [dvn(x.ngay), 'c'], esc(x.dien_giai), [x.tk_doi_ung, 'c'], N(x.no), N(x.co), N(x.du)])).join('')}${tr([['Cộng phát sinh / Số dư cuối kỳ', '', 4], N(d.ps_no), N(d.ps_co), N(d.close)], 'b')}</table><p class="mut">Số dư dương: dư Nợ; số dư âm: dư Có.</p>`;
   }
   if (key === 'CDTK') {
-    const sum = f => d.filter(x => x.level === 1).reduce((s, x) => s + x[f], 0);
+    const sum = f => d.filter(x => x.level === 1 && !/^0/.test(x.code)).reduce((s, x) => s + x[f], 0);
+    const off = d.filter(x => /^0/.test(x.code)), on = d.filter(x => !/^0/.test(x.code));
     return `<table><tr><th rowspan="2">Số hiệu TK</th><th rowspan="2">Tên tài khoản</th><th colspan="2">Số dư đầu kỳ</th><th colspan="2">Số phát sinh trong kỳ</th><th colspan="2">Số dư cuối kỳ</th></tr><tr><th>Nợ</th><th>Có</th><th>Nợ</th><th>Có</th><th>Nợ</th><th>Có</th></tr>
-      ${d.map(x => tr([x.level === 1 ? `<b>${x.code}</b>` : x.code, x.level === 1 ? `<b>${esc(x.name)}</b>` : esc(x.name), N(x.dk_no), N(x.dk_co), N(x.ps_no), N(x.ps_co), N(x.ck_no), N(x.ck_co)])).join('')}
-      ${tr([['Tổng cộng', '', 2], N(sum('dk_no')), N(sum('dk_co')), N(sum('ps_no')), N(sum('ps_co')), N(sum('ck_no')), N(sum('ck_co'))], 'b')}</table>`;
+      ${on.map(x => tr([x.level === 1 ? `<b>${x.code}</b>` : x.code, x.level === 1 ? `<b>${esc(x.name)}</b>` : esc(x.name), N(x.dk_no), N(x.dk_co), N(x.ps_no), N(x.ps_co), N(x.ck_no), N(x.ck_co)])).join('')}
+      ${tr([['Tổng cộng', '', 2], N(sum('dk_no')), N(sum('dk_co')), N(sum('ps_no')), N(sum('ps_co')), N(sum('ck_no')), N(sum('ck_co'))], 'b')}
+      ${off.length ? tr([['TÀI KHOẢN NGOÀI BẢNG', '', 8]], 'b') + off.map(x => tr([x.code, esc(x.name), N(x.dk_no), N(x.dk_co), N(x.ps_no), N(x.ps_co), N(x.ck_no), N(x.ck_co)])).join('') : ''}</table>`;
   }
   return `<pre>${esc(JSON.stringify(d, null, 2))}</pre>`;
 }

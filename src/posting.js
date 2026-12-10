@@ -60,7 +60,7 @@ function buildEntries(company, v, lines) {
     for (const l of lines) {
       const it = l.item_id ? items.get(+l.item_id) : null;
       const dr = l.account || counter;
-      const cr = l.account2 || (it ? ({ HH: MAP.rev_goods, TP: MAP.rev_fg, DV: MAP.rev_service }[it.kind] || '5118') : MAP.rev_service);
+      const cr = l.account2 || (it ? ({ HH: M.rev_goods, TP: M.rev_fg, DV: M.rev_service }[it.kind] || M.rev_other) : M.rev_service);
       const x = ext(l); if (!x.debit_partner_id && !dr.startsWith('11')) x.debit_partner_id = v.partner_id || null;
       const dcash = dr.startsWith('11') ? cash?.id : null;
       E({ line_id: l.id, debit: dr, credit: cr, amount: l.amount, debit_cash_id: dcash, item_id: it?.id, qty: l.qty, bl_id: l.bl_id || it?.bl_id || null, kind: 'revenue', description: l.description, ...x });
@@ -106,6 +106,13 @@ function buildEntries(company, v, lines) {
     // Giá trị xuất kho do hàm tính giá bình quân sinh ra (src='cost')
   } else if (v.type === 'KHAC') {
     for (const l of lines) {
+      const offB = a => /^0/.test(a || '');
+      if (offB(l.account) || offB(l.account2)) {
+        // TK ngoài bảng (loại 0): ghi đơn, chỉ ghi Nợ (tăng) hoặc chỉ ghi Có (giảm)
+        if (l.account && l.account2) throw new Error('TK ngoài bảng (loại 0) ghi đơn: chỉ nhập TK Nợ (ghi tăng) hoặc TK Có (ghi giảm) trên một dòng');
+        E({ line_id: l.id, debit: l.account || '', credit: l.account2 || '', amount: l.amount, kind: 'offbal', description: l.description, cost_object_id: l.cost_object_id || null });
+        continue;
+      }
       if (!l.account || !l.account2) throw new Error('Nhập đủ TK Nợ và TK Có');
       const it = l.item_id ? items.get(+l.item_id) : null;
       const stockedItem = it && STOCK_KINDS.includes(it.kind);
@@ -266,8 +273,9 @@ function closingEntries(company, userId, from, to) {
     else lines.push({ account: '911', account2: a, amount: b, description: 'Kết chuyển ' + a });
     profit -= b;
   }
-  if (profit > 0) lines.push({ account: '911', account2: '4212', amount: profit, description: 'Kết chuyển lãi' });
-  if (profit < 0) lines.push({ account: '4212', account2: '911', amount: -profit, description: 'Kết chuyển lỗ' });
+  const ret = mapFor(company.regime).retained, isHC = company.regime === 'TT24';
+  if (profit > 0) lines.push({ account: '911', account2: ret, amount: profit, description: isHC ? 'Kết chuyển thặng dư' : 'Kết chuyển lãi' });
+  if (profit < 0) lines.push({ account: ret, account2: '911', amount: -profit, description: isHC ? 'Kết chuyển thâm hụt' : 'Kết chuyển lỗ' });
   void bal;
   if (!lines.length) throw new Error('Không có số dư cần kết chuyển');
   return saveVoucher(company, userId, { type: 'KHAC', date: to, description: `Kết chuyển cuối kỳ ${from} đến ${to}`, lines });
