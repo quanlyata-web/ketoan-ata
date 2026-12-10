@@ -64,9 +64,10 @@ async function route() {
     if (h !== '/login' && !S.me) {
       try { S.me = await api('GET', '/me'); } catch { return renderLogin(); }
       if (!S.me.companies.some(c => c.id === S.cid)) S.cid = S.me.companies[0]?.id || null;
-      await loadMeta();
+      if (!S.me.user.must_change) await loadMeta();
     }
     if (h === '/login') return renderLogin();
+    if (S.me?.user.must_change && h !== '/password') { location.hash = '#/password'; return; }
     for (const [re, fn] of routes) { const m = h.match(re); if (m) { await fn(...m.slice(1)); bindShell(); return; } }
     location.hash = '#/';
   } catch (e) { toast(e.message, true); }
@@ -595,9 +596,9 @@ on(/^\/admin$/, async () => {
   });
 });
 on(/^\/password$/, async () => {
-  page('/password', `<h1>Đổi mật khẩu</h1><div class="card" style="max-width:400px"><label>Mật khẩu hiện tại</label><input type="password" id="o"><label style="margin-top:8px">Mật khẩu mới</label><input type="password" id="n"><label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-top:6px"><input type="checkbox" id="showp"> Hiện mật khẩu</label><button class="pri" id="s" style="margin-top:10px">Đổi mật khẩu</button></div>`);
+  page('/password', `<h1>Đổi mật khẩu</h1>${S.me?.user.must_change ? '<p class="tag warn">Tài khoản đang dùng mật khẩu mặc định hoặc quá dễ đoán. Vui lòng đổi mật khẩu (tối thiểu 8 ký tự, gồm chữ và số) trước khi sử dụng.</p>' : ''}<div class="card" style="max-width:400px"><label>Mật khẩu hiện tại</label><input type="password" id="o"><label style="margin-top:8px">Mật khẩu mới</label><input type="password" id="n"><label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-top:6px"><input type="checkbox" id="showp"> Hiện mật khẩu</label><button class="pri" id="s" style="margin-top:10px">Đổi mật khẩu</button></div>`);
   $('#showp').onchange = e => { $('#o').type = $('#n').type = e.target.checked ? 'text' : 'password'; };
-  $('#s').onclick = async () => { try { await api('POST', '/me/password', { old: $('#o').value, new: $('#n').value }); toast('Đã đổi mật khẩu'); } catch (e) { toast(e.message, true); } };
+  $('#s').onclick = async () => { try { await api('POST', '/me/password', { old: $('#o').value, new: $('#n').value }); toast('Đã đổi mật khẩu'); if (S.me?.user.must_change) { S.me = null; location.hash = '#/'; } } catch (e) { toast(e.message, true); } };
 });
 
 route();

@@ -9,6 +9,15 @@ const P = require('./src/posting');
 const R = require('./src/reports');
 
 const app = express();
+// Chạy sau reverse proxy (Caddy/Nginx, HTTPS): đặt TRUST_PROXY=1 để nhận đúng IP và giao thức
+if (process.env.TRUST_PROXY) app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set({ 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'same-origin',
+    'Content-Security-Policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'" });
+  if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
+  next();
+});
 app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
 app.use(express.static(path.join(__dirname, 'public')));
@@ -28,18 +37,35 @@ const wrap = fn => (req, res) => { try { const r = fn(req, res); if (r !== undef
 function auth(req, res, next) {
   const s = req.cookies.sid && db.prepare('SELECT * FROM sessions WHERE token=? AND expires>?').get(req.cookies.sid, Date.now());
   if (!s) return res.status(401).json({ error: 'Chưa đăng nhập' });
-  req.user = db.prepare('SELECT id, username, full_name, is_admin FROM users WHERE id=? AND active=1').get(s.user_id);
+  req.user = db.prepare('SELECT id, username, full_name, is_admin, must_change FROM users WHERE id=? AND active=1').get(s.user_id);
   if (!req.user) return res.status(401).json({ error: 'Tài khoản đã bị khóa' });
+  // Mật khẩu mặc định / quá yếu: chỉ cho xem thông tin và đổi mật khẩu
+  if (req.user.must_change && !['/me', '/me/password', '/logout'].includes(req.path)) return res.status(403).json({ error: 'Vui lòng đổi mật khẩu trước khi sử dụng' });
   next();
 }
 const adminOnly = (req, res, next) => req.user.is_admin ? next() : res.status(403).json({ error: 'Chỉ quản trị hệ thống' });
 
+// Chống dò mật khẩu: sai 5 lần trong 15 phút (theo IP + tên đăng nhập) thì khóa 15 phút; sai 30 lần/15 phút theo IP thì khóa IP
+const FAILS = new Map(), WIN = 15 * 60e3;
+const failCount = k => { const a = (FAILS.get(k) || []).filter(t => t > Date.now() - WIN); FAILS.set(k, a); return a.length; };
+const WEAK = ['admin123', '123456', '12345678', 'password', 'admin'];
 app.post('/api/login', wrap((req, res) => {
-  const u = db.prepare('SELECT * FROM users WHERE username=? AND active=1').get(String(req.body.username || '').trim());
-  if (!u || !verify(String(req.body.password || ''), u.password_hash)) throw new Error('Sai tên đăng nhập hoặc mật khẩu');
+  const name = String(req.body.username || '').trim().toLowerCase(), ip = req.ip || '';
+  const k1 = ip + '|' + name, k2 = ip;
+  if (failCount(k1) >= 5 || failCount(k2) >= 30) throw new Error('Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.');
+  const pw = String(req.body.password || '');
+  const u = db.prepare('SELECT * FROM users WHERE lower(username)=? AND active=1').get(name);
+  if (!u || !verify(pw, u.password_hash)) {
+    FAILS.get(k1).push(Date.now()); FAILS.get(k2).push(Date.now());
+    console.warn(new Date().toISOString(), 'Đăng nhập sai:', name, ip);
+    throw new Error('Sai tên đăng nhập hoặc mật khẩu');
+  }
+  FAILS.delete(k1);
+  if (WEAK.includes(pw)) db.prepare('UPDATE users SET must_change=1 WHERE id=?').run(u.id);
+  db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());
   const token = crypto.randomBytes(32).toString('hex');
   db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(token, u.id, Date.now() + 12 * 3600e3);
-  res.cookie('sid', token, { httpOnly: true, sameSite: 'lax', maxAge: 12 * 3600e3 });
+  res.cookie('sid', token, { httpOnly: true, sameSite: 'lax', secure: !!req.secure, maxAge: 12 * 3600e3 });
   return { ok: true };
 }));
 app.post('/api/logout', (req, res) => { if (req.cookies.sid) db.prepare('DELETE FROM sessions WHERE token=?').run(req.cookies.sid); res.clearCookie('sid'); res.json({ ok: true }); });
@@ -57,8 +83,11 @@ const REGIMES_PUBLIC = Object.fromEntries(Object.entries(REGIMES).map(([k, v]) =
 app.post('/api/me/password', wrap(req => {
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
   if (!verify(String(req.body.old || ''), u.password_hash)) throw new Error('Mật khẩu cũ không đúng');
-  if (String(req.body.new || '').length < 6) throw new Error('Mật khẩu mới tối thiểu 6 ký tự');
-  db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hash(req.body.new), u.id);
+  const nw = String(req.body.new || '');
+  if (nw.length < 8 || !/[A-Za-z]/.test(nw) || !/\d/.test(nw)) throw new Error('Mật khẩu mới tối thiểu 8 ký tự, gồm cả chữ và số');
+  if (WEAK.includes(nw.toLowerCase()) || nw === req.body.old) throw new Error('Mật khẩu mới quá dễ đoán hoặc trùng mật khẩu cũ');
+  db.prepare('UPDATE users SET password_hash=?, must_change=0 WHERE id=?').run(hash(nw), u.id);
+  db.prepare('DELETE FROM sessions WHERE user_id=? AND token<>?').run(u.id, req.cookies.sid || '');
   return { ok: true };
 }));
 
@@ -310,8 +339,8 @@ co.get('/audit', managerOnly, wrap(req => db.prepare('SELECT a.*, u.username FRO
 
 app.get(/^\/(?!api).*/, (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
-const PORT = process.env.PORT || 3000;
-if (require.main === module) app.listen(PORT, () => {
+const PORT = process.env.PORT || 3000, HOST = process.env.HOST || '0.0.0.0';
+if (require.main === module) app.listen(PORT, HOST, () => {
   console.log(`Phần mềm kế toán ATA đang chạy: http://localhost:${PORT}`);
   const ips = Object.values(require('os').networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address);
   if (ips.length) console.log('Máy khác cùng mạng nội bộ truy cập: ' + ips.map(ip => `http://${ip}:${PORT}`).join('  '));
