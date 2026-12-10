@@ -37,7 +37,7 @@ function shell(active, content) {
     ${L('/hachtoan/BR', 'Hóa đơn BR')}${L('/hachtoan/MV', 'Hóa đơn MV')}${L('/hachtoan/KHAC', 'Nghiệp vụ khác')}${L('/hachtoan/KC', 'Kết chuyển KQKD')}
 
     <div class="grp">Danh mục</div>
-    ${L('/cat/partners', 'Khách hàng, NCC')}${L('/cat/items', 'Hàng hóa, dịch vụ')}${L('/cat/cash_accounts', 'Quỹ tiền, ngân hàng')}${L('/cat/business_lines', 'Ngành nghề, tỷ lệ thuế')}
+    ${L('/cat/partners', 'Khách hàng, NCC')}${L('/cat/items', 'Hàng hóa, dịch vụ')}${L('/cat/cash_accounts', 'Quỹ tiền, ngân hàng')}${L('/cat/warehouses', 'Kho')}${L('/cat/cost_objects', 'Đối tượng THCP')}${L('/cat/business_lines', 'Ngành nghề, tỷ lệ thuế')}
     ${tt58 ? '' : L('/accounts', 'Hệ thống tài khoản')}${L('/openings', 'Số dư đầu kỳ')}
     <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
@@ -170,17 +170,17 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
   const lines = (v.lines.length ? v.lines : [{}]).map(l => ({ ...l, purpose: purposeOf(l) }));
 
   const cols = {
-    BAN: ['item', 'desc', ...(showBL ? ['bl'] : []), 'qty', 'price', 'amount', ...(kt ? ['vat', 'vatamt'] : [])],
-    MUA: ['item', 'desc', tt58 ? 'cp' : 'acc', 'qty', 'price', 'amount', 'vat', 'vatamt'],
+    BAN: ['item', 'desc', ...(showBL ? ['bl'] : []), 'qty', 'price', 'amount', ...(kt ? ['vat', 'vatamt'] : []), 'acc', 'acc2', 'dpart', 'cpart', 'dwh', 'cwh', 'co'],
+    MUA: ['item', 'desc', 'qty', 'price', 'amount', 'vat', 'vatamt', 'acc', 'acc2', 'dpart', 'cpart', 'dwh', 'cwh', 'co', 'cp'],
     THU: ['purpose', 'desc', ...(tt58 ? [] : ['acc']), 'amount'],
     CHI: ['purpose', 'desc', ...(tt58 ? [] : ['acc']), 'cp', 'amount'],
     CHUYEN: ['desc', 'amount'],
     NK: ['item', 'desc', 'qty', 'amount', ...(tt58 ? [] : ['acc2'])],
     XK: ['item', 'desc', 'qty', tt58 ? 'cp' : 'acc'],
-    KHAC: ['desc', 'acc', 'acc2', 'partner', 'cp', 'amount'],
+    KHAC: ['desc', 'acc', 'acc2', 'dpart', 'cpart', 'dwh', 'cwh', 'co', 'item', 'qty', 'amount', 'cp'],
   }[T];
   const H = { item: 'Hàng hóa, dịch vụ', desc: 'Diễn giải', bl: 'Ngành nghề (tỷ lệ thuế)', qty: 'Số lượng', price: 'Đơn giá', amount: T === 'XK' ? '' : 'Thành tiền', vat: '% GTGT', vatamt: 'Tiền thuế GTGT',
-    acc: T === 'THU' ? 'TK Có' : 'TK Nợ', acc2: 'TK Có', cp: 'Nhóm chi phí (S2b)', purpose: T === 'THU' ? 'Nội dung thu' : 'Nội dung chi', partner: 'Đối tượng' };
+    acc: T === 'THU' ? 'TK Có' : 'TK Nợ', acc2: 'TK Có', cp: 'Nhóm chi phí (S2b)', dpart: 'Đối tượng Nợ', cpart: 'Đối tượng Có', dwh: 'Kho Nợ', cwh: 'Kho Có', co: 'Đối tượng THCP', purpose: T === 'THU' ? 'Nội dung thu' : 'Nội dung chi', partner: 'Đối tượng' };
   const cell = (c, l, i) => {
     switch (c) {
       case 'item': return `<select data-f="item_id" data-i="${i}">${opts(items, 'id', x => `${x.code} – ${x.name}`, l.item_id, '— Chọn —')}</select>`;
@@ -188,14 +188,36 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
       case 'bl': return `<select data-f="bl_id" data-i="${i}">${blOpts(l.bl_id)}</select>`;
       case 'qty': return `<input data-f="qty" data-i="${i}" value="${fmtQ(l.qty)}" style="text-align:right;width:80px">`;
       case 'price': return `<input data-f="price" data-i="${i}" value="${fmt(l.price)}" style="text-align:right;width:110px">`;
-      case 'amount': return T === 'XK' ? '<span class="mut">Giá xuất tự tính</span>' : `<input data-f="amount" data-i="${i}" value="${fmt(l.amount)}" style="text-align:right;width:130px">`;
+      case 'amount': return (T === 'XK' || (T === 'KHAC' && stocked(items.find(x => x.id == l.item_id)) && /^15[235-7]/.test(l.account2 || '') && !/^15[235-7]/.test(l.account || ''))) ? '<span class="mut">Giá xuất tự tính</span>' : `<input data-f="amount" data-i="${i}" value="${fmt(l.amount)}" style="text-align:right;width:130px">`;
       case 'vat': return `<select data-f="vat_rate" data-i="${i}" style="width:70px">${[0, 5, 8, 10].map(r => `<option ${+l.vat_rate === r ? 'selected' : ''}>${r}</option>`).join('')}</select>`;
       case 'vatamt': return `<input data-f="vat_amount" data-i="${i}" value="${fmt(l.vat_amount)}" style="text-align:right;width:110px">`;
-      case 'acc': return (T === 'MUA' && stocked(items.find(x => x.id == l.item_id))) ? '<span class="mut">TK kho</span>' : `<select data-f="account" data-i="${i}">${accOpts(l.account)}</select>`;
-      case 'acc2': return `<select data-f="account2" data-i="${i}">${accOpts(l.account2)}</select>`;
-      case 'cp': return (T === 'MUA' && stocked(items.find(x => x.id == l.item_id))) ? '<span class="mut">Nhập kho</span>' : `<select data-f="cp_group" data-i="${i}">${cpOpts(l.cp_group)}</select>`;
+      case 'acc': return ['BAN', 'MUA', 'KHAC'].includes(T) ? `<input list="dlacc" data-f="account" data-i="${i}" value="${esc(l.account || '')}" style="width:80px">` : `<select data-f="account" data-i="${i}">${accOpts(l.account)}</select>`;
+      case 'acc2': return ['BAN', 'MUA', 'KHAC'].includes(T) ? `<input list="dlacc" data-f="account2" data-i="${i}" value="${esc(l.account2 || '')}" style="width:80px">` : `<select data-f="account2" data-i="${i}">${accOpts(l.account2)}</select>`;
+      case 'dpart': return `<select data-f="debit_partner_id" data-i="${i}">${opts(m.partners, 'id', p => `${p.code} – ${p.name}`, l.debit_partner_id, '—')}</select>`;
+      case 'cpart': return `<select data-f="credit_partner_id" data-i="${i}">${opts(m.partners, 'id', p => `${p.code} – ${p.name}`, l.credit_partner_id, '—')}</select>`;
+      case 'dwh': return `<select data-f="debit_wh_id" data-i="${i}">${opts(m.whs, 'id', 'name', l.debit_wh_id, '—')}</select>`;
+      case 'cwh': return `<select data-f="credit_wh_id" data-i="${i}">${opts(m.whs, 'id', 'name', l.credit_wh_id, '—')}</select>`;
+      case 'co': return `<select data-f="cost_object_id" data-i="${i}">${opts(m.cos, 'id', x => `${x.code} – ${x.name}`, l.cost_object_id, '—')}</select>`;
+      case 'cp': return (T === 'MUA' && /^15[235-7]/.test(l.account || '')) ? '<span class="mut">Nhập kho</span>' : `<select data-f="cp_group" data-i="${i}">${cpOpts(l.cp_group)}</select>`;
       case 'purpose': return `<select data-f="purpose" data-i="${i}">${opts(Object.entries(purposes).map(([k, p]) => ({ k, n: p[0] })), 'k', 'n', l.purpose, '— Chọn —')}</select>`;
       case 'partner': return `<select data-f="partner_id" data-i="${i}">${opts(m.partners, 'id', 'name', l.partner_id, '—')}</select>`;
+    }
+  };
+  const cashCode = () => { const c = m.cash.find(x => x.id == ($('#f_cash')?.value || v.cash_account_id)); return c ? c.account_code : null; };
+  const hdrPartner = () => +($('#f_partner')?.value || v.partner_id) || null;
+  const defWh = it => it?.wh_id || m.whs[0]?.id || null;
+  const fillDefaults = l => {
+    const it = items.find(x => x.id == l.item_id), stk = stocked(it);
+    if (T === 'BAN') {
+      l.account = l.account || cashCode() || '131';
+      l.account2 = l.account2 || (it ? ({ HH: '5111', TP: '5112', DV: '5113' }[it.kind] || '5118') : '5113');
+      if (!l.debit_partner_id && !/^11/.test(l.account)) l.debit_partner_id = hdrPartner();
+      if (stk && !l.credit_wh_id) l.credit_wh_id = defWh(it);
+    } else if (T === 'MUA') {
+      l.account = l.account || (stk ? m.map.stock[it.kind] : (l.cp_group === 'đ' ? '635' : '6422'));
+      l.account2 = l.account2 || cashCode() || '331';
+      if (!l.credit_partner_id && !/^11/.test(l.account2)) l.credit_partner_id = hdrPartner();
+      if (stk && /^15[235-7]/.test(l.account) && !l.debit_wh_id) l.debit_wh_id = defWh(it);
     }
   };
   const partnerList = T === 'BAN' ? m.partners.filter(p => p.is_customer) : T === 'MUA' ? m.partners.filter(p => p.is_supplier) : m.partners;
@@ -213,18 +235,21 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
     ${T === 'MUA' ? `<div><label>Chứng từ đầu vào</label><select id="f_hasinv"><option value="1">Có hóa đơn</option><option value="0" ${v.has_invoice ? '' : 'selected'}>Bảng kê mua vào không có hóa đơn</option></select></div>` : ''}
   </div>`;
   const draw = () => {
-    $('#lines').innerHTML = `<table class="lines"><tr><th style="width:30px">#</th>${cols.map(c => `<th>${H[c]}</th>`).join('')}<th style="width:30px"></th></tr>
+    lines.forEach(fillDefaults);
+    $('#lines').innerHTML = `<datalist id="dlacc">${leafAccounts().map(a => `<option value="${a.code}">${esc(a.name)}</option>`).join('')}</datalist><div style="overflow-x:auto"><table class="lines"><tr><th style="width:30px">#</th>${cols.map(c => `<th>${H[c]}</th>`).join('')}<th style="width:30px"></th></tr>
       ${lines.map((l, i) => `<tr><td class="c">${i + 1}</td>${cols.map(c => `<td${['qty', 'price', 'amount', 'vatamt'].includes(c) ? ' class="n"' : ''}>${cell(c, l, i)}</td>`).join('')}<td><button data-del="${i}" title="Xóa dòng">×</button></td></tr>`).join('')}
       <tr class="b"><td></td><td colspan="${cols.indexOf('amount') > 0 ? cols.indexOf('amount') : cols.length}">Tổng cộng</td>${cols.indexOf('amount') >= 0 ? `<td class="n" id="tot"></td>${cols.slice(cols.indexOf('amount') + 1).map(c => `<td class="n" ${c === 'vatamt' ? 'id="totv"' : ''}></td>`).join('')}` : ''}<td></td></tr></table>
-      <button id="addl" style="margin-top:6px">+ Thêm dòng</button>`;
+      </div><button id="addl" style="margin-top:6px">+ Thêm dòng</button>`;
     totals();
     $$('#lines [data-f]').forEach(el => el.onchange = e => {
       const i = +el.dataset.i, f = el.dataset.f, l = lines[i];
       l[f] = ['qty', 'price', 'amount', 'vat_amount'].includes(f) ? num(el.value) : el.value;
+      if (f === 'item_id' && T !== 'KHAC') { l.account = T === 'MUA' ? '' : l.account; l.account2 = T === 'BAN' ? '' : l.account2; l.debit_wh_id = l.credit_wh_id = null; }
       if (f === 'item_id') { const it = items.find(x => x.id == el.value); if (it) { l.description = l.description || it.name; if (T === 'BAN') { l.price = l.price || it.sale_price; l.bl_id = l.bl_id || it.bl_id; } l.vat_rate = kt ? it.vat_rate : (T === 'MUA' ? it.vat_rate : 0); } }
       if (f === 'purpose' && purposes[l.purpose]) { const p = purposes[l.purpose]; l.account = p[1]; l.cp_group = p[2] || (T === 'CHI' && /^(6|8)/.test(p[1]) ? 'e' : ''); l.description = l.description || p[0]; }
       if (['qty', 'price', 'item_id'].includes(f) && T !== 'XK' && T !== 'NK' && l.qty && l.price) l.amount = Math.round(l.qty * l.price);
       if (['qty', 'price', 'amount', 'vat_rate', 'item_id'].includes(f)) l.vat_amount = Math.round((l.amount || 0) * (+l.vat_rate || 0) / 100);
+      fillDefaults(l);
       draw();
     });
     $$('[data-del]').forEach(b => b.onclick = () => { lines.splice(+b.dataset.del, 1); if (!lines.length) lines.push({}); draw(); });
@@ -236,9 +261,12 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
     ${v.entries?.length && !tt58 ? `<div class="card"><h2 style="margin-top:0">Bút toán</h2><table><tr><th>TK Nợ</th><th>TK Có</th><th>Số tiền</th><th>Diễn giải</th></tr>${v.entries.map(e => `<tr><td class="c">${e.debit}</td><td class="c">${e.credit}</td><td class="n">${fmt(e.amount)}</td><td>${esc(e.description)}${e.src === 'cost' ? ' <span class="tag">tự tính</span>' : ''}</td></tr>`).join('')}</table></div>` : ''}
     <div class="row noprint" style="gap:8px">${canWrite() ? `<button class="pri" id="save">Lưu chứng từ</button>${v.id ? '<button class="danger" id="del">Xóa</button>' : ''}<button id="savenew">Lưu và thêm mới</button>` : ''}<a class="btn" href="${backOf(T)}">Quay lại</a></div>`);
   draw();
+  let prevPartner = hdrPartner(), prevCash = cashCode() || (T === 'BAN' ? '131' : '331');
+  $('#f_partner')?.addEventListener('change', () => { const np = hdrPartner(); for (const l of lines) { const k = T === 'BAN' ? 'debit_partner_id' : T === 'MUA' ? 'credit_partner_id' : null; if (k && (!l[k] || l[k] == prevPartner)) l[k] = np; } prevPartner = np; draw(); });
+  $('#f_cash')?.addEventListener('change', () => { if (!['BAN', 'MUA'].includes(T)) return; const nc = cashCode() || (T === 'BAN' ? '131' : '331'); const k = T === 'BAN' ? 'account' : 'account2'; for (const l of lines) if (!l[k] || l[k] === prevCash) l[k] = nc; prevCash = nc; draw(); });
   const collect = () => ({ type: T, number: $('#f_number').value, date: $('#f_date').value, description: $('#f_desc').value, partner_id: $('#f_partner')?.value || null,
     cash_account_id: $('#f_cash')?.value || null, cash_account2_id: $('#f_cash2')?.value || null, invoice_no: $('#f_inv')?.value, invoice_date: $('#f_invd')?.value || null,
-    has_invoice: $('#f_hasinv') ? $('#f_hasinv').value === '1' : true, lines: lines.map(l => (T === 'MUA' && tt58 && !stocked(items.find(x => x.id == l.item_id))) ? { ...l, account: l.cp_group === 'đ' ? '635' : '6422' } : (T === 'XK' && tt58 ? { ...l, account: '6422', cp_group: l.cp_group || 'a' } : l)) });
+    has_invoice: $('#f_hasinv') ? $('#f_hasinv').value === '1' : true, lines: lines.map(l => (T === 'MUA' && tt58 && !l.account && !stocked(items.find(x => x.id == l.item_id))) ? { ...l, account: l.cp_group === 'đ' ? '635' : '6422' } : (T === 'XK' && tt58 ? { ...l, account: '6422', cp_group: l.cp_group || 'a' } : l)) });
   const save = async (next) => { try { const r = v.id ? await api('PUT', C('/vouchers/' + v.id), collect()) : await api('POST', C('/vouchers'), collect()); toast('Đã lưu chứng từ'); location.hash = next ? '#/voucher/new/' + T + '?' + Date.now() : '#/voucher/' + r.id; if (next) route(); } catch (e) { toast(e.message, true); } };
   if ($('#save')) { $('#save').onclick = () => save(false); $('#savenew').onclick = () => save(true); }
   if ($('#del')) $('#del').onclick = async () => { if (!confirm('Xóa chứng từ ' + v.number + '?')) return; try { await api('DELETE', C('/vouchers/' + v.id)); toast('Đã xóa'); location.hash = backOf(T); } catch (e) { toast(e.message, true); } };
@@ -248,17 +276,19 @@ on(/^\/voucher\/new\/(\w+)\?\d+$/, async (t) => { location.hash = '#/voucher/new
 // ---------------- Danh mục ----------------
 const CAT = {
   partners: { title: 'Khách hàng, nhà cung cấp, nhân viên', cols: [['code', 'Mã'], ['name', 'Tên'], ['tax_code', 'MST'], ['address', 'Địa chỉ'], ['phone', 'Điện thoại'], ['is_customer', 'Khách hàng', 'bool'], ['is_supplier', 'NCC', 'bool'], ['is_employee', 'Nhân viên', 'bool']] },
-  items: { title: 'Hàng hóa, vật tư, dịch vụ', cols: [['code', 'Mã'], ['name', 'Tên'], ['unit', 'ĐVT'], ['kind', 'Loại', 'kind'], ['sale_price', 'Giá bán', 'num'], ['vat_rate', '% GTGT', 'num'], ['bl_id', 'Ngành nghề', 'bl']] },
+  items: { title: 'Hàng hóa, vật tư, dịch vụ', cols: [['code', 'Mã'], ['name', 'Tên'], ['unit', 'ĐVT'], ['kind', 'Loại', 'kind'], ['sale_price', 'Giá bán', 'num'], ['vat_rate', '% GTGT', 'num'], ['bl_id', 'Ngành nghề', 'bl'], ['wh_id', 'Kho mặc định', 'wh']] },
   cash_accounts: { title: 'Quỹ tiền mặt, tài khoản ngân hàng', cols: [['name', 'Tên'], ['kind', 'Loại', 'cashkind'], ['bank_no', 'Số tài khoản'], ['bank_name', 'Ngân hàng']] },
+  warehouses: { title: 'Kho', cols: [['code', 'Mã kho'], ['name', 'Tên kho'], ['address', 'Địa chỉ']] },
+  cost_objects: { title: 'Đối tượng tập hợp chi phí', note: 'Công trình, đơn hàng, sản phẩm, bộ phận... dùng để tập hợp chi phí sản xuất, kinh doanh.', cols: [['code', 'Mã'], ['name', 'Tên đối tượng'], ['kind', 'Loại (công trình, đơn hàng, sản phẩm...)']] },
   business_lines: { title: 'Ngành nghề và tỷ lệ % tính thuế', note: 'Tỷ lệ % GTGT theo Luật Thuế GTGT 2024 (phương pháp trực tiếp); tỷ lệ % TNDN theo Điều 11 Luật Thuế TNDN 2025 và Điều 12 Nghị định 320/2025/NĐ-CP (DN doanh thu năm ≤ 3 tỷ đồng). Anh/chị kiểm tra và chỉnh theo thực tế.', cols: [['name', 'Tên ngành nghề'], ['vat_pct', '% GTGT', 'num'], ['cit_pct', '% TNDN', 'num']] },
 };
 const KINDS = { HH: 'Hàng hóa', VL: 'Nguyên vật liệu', DC: 'Công cụ dụng cụ', TP: 'Thành phẩm', DV: 'Dịch vụ' };
 on(/^\/cat\/(\w+)$/, async (t) => {
   if (needCompany()) return;
   const cfg = CAT[t], list = await api('GET', C('/' + t));
-  const show = (c, x) => c[2] === 'bool' ? (x[c[0]] ? '✓' : '') : c[2] === 'kind' ? KINDS[x[c[0]]] : c[2] === 'cashkind' ? (x[c[0]] === 'NH' ? 'Ngân hàng' : 'Tiền mặt') : c[2] === 'bl' ? (S.meta.lines.find(l => l.id === x[c[0]])?.name || '') : c[2] === 'num' ? fmtQ(x[c[0]]) : esc(x[c[0]]);
+  const show = (c, x) => c[2] === 'bool' ? (x[c[0]] ? '✓' : '') : c[2] === 'kind' ? KINDS[x[c[0]]] : c[2] === 'cashkind' ? (x[c[0]] === 'NH' ? 'Ngân hàng' : 'Tiền mặt') : c[2] === 'bl' ? (S.meta.lines.find(l => l.id === x[c[0]])?.name || '') : c[2] === 'wh' ? (S.meta.whs.find(l => l.id === x[c[0]])?.name || '') : c[2] === 'num' ? fmtQ(x[c[0]]) : esc(x[c[0]]);
   const input = (c, x) => c[2] === 'bool' ? `<input type="checkbox" id="e_${c[0]}" ${x[c[0]] ? 'checked' : ''}>` : c[2] === 'kind' ? `<select id="e_${c[0]}">${opts(Object.entries(KINDS).map(([k, n]) => ({ k, n })), 'k', 'n', x[c[0]] || 'HH')}</select>`
-    : c[2] === 'cashkind' ? `<select id="e_${c[0]}"><option value="TM">Tiền mặt</option><option value="NH" ${x[c[0]] === 'NH' ? 'selected' : ''}>Ngân hàng</option></select>` : c[2] === 'bl' ? `<select id="e_${c[0]}">${opts(S.meta.lines, 'id', 'name', x[c[0]], '—')}</select>` : `<input id="e_${c[0]}" value="${esc(c[2] === 'num' ? (x[c[0]] ?? '') : x[c[0]])}">`;
+    : c[2] === 'cashkind' ? `<select id="e_${c[0]}"><option value="TM">Tiền mặt</option><option value="NH" ${x[c[0]] === 'NH' ? 'selected' : ''}>Ngân hàng</option></select>` : c[2] === 'bl' ? `<select id="e_${c[0]}">${opts(S.meta.lines, 'id', 'name', x[c[0]], '—')}</select>` : c[2] === 'wh' ? `<select id="e_${c[0]}">${opts(S.meta.whs, 'id', 'name', x[c[0]], '—')}</select>` : `<input id="e_${c[0]}" value="${esc(c[2] === 'num' ? (x[c[0]] ?? '') : x[c[0]])}">`;
   page('/cat/' + t, `<h1>${cfg.title}</h1>${cfg.note ? `<p class="mut">${cfg.note}</p>` : ''}
     <div class="card" id="edit" style="display:none"></div>
     <div class="toolbar">${canWrite() ? '<button class="pri" id="add">+ Thêm mới</button>' : ''}<div><input id="flt" placeholder="Lọc nhanh..."></div></div>
@@ -354,13 +384,13 @@ let RQ = {};
 on(/^\/report\/(\w+)$/, async (key) => {
   if (needCompany()) return;
   const book = S.meta.books.find(b => b.key === key) || { name: key };
-  const q = new URLSearchParams({ from: Q.from, to: Q.to, ...(RQ.account ? { account: RQ.account } : {}), ...(RQ.item_id ? { item_id: RQ.item_id } : {}) });
+  const q = new URLSearchParams({ from: Q.from, to: Q.to, ...(RQ.account ? { account: RQ.account } : {}), ...(RQ.item_id ? { item_id: RQ.item_id } : {}), ...(RQ.wh_id ? { wh_id: RQ.wh_id } : {}) });
   const r = await api('GET', C(`/reports/${key}?${q}`));
   let prev = null;
   if (key.startsWith('B01')) { const d = new Date(Q.from + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); prev = await api('GET', C(`/reports/${key}?to=${d.toISOString().slice(0, 10)}&from=1900-01-01`)); }
   const co = S.meta.company, [code, ...rest] = book.name.split(' ');
   const extra = key === 'SOCAI' ? `<div><label>Tài khoản</label><select id="racc">${S.meta.accounts.map(a => `<option value="${a.code}" ${a.code === (RQ.account || '111') ? 'selected' : ''}>${a.code} – ${esc(a.name)}</option>`).join('')}</select></div>`
-    : ['S2c', 'KHO'].includes(key) ? `<div><label>Mặt hàng</label><select id="ritem">${opts(S.meta.items.filter(i => i.kind !== 'DV'), 'id', i => `${i.code} – ${i.name}`, RQ.item_id, 'Tất cả')}</select></div>` : '';
+    : ['S2c', 'KHO'].includes(key) ? `<div><label>Mặt hàng</label><select id="ritem">${opts(S.meta.items.filter(i => i.kind !== 'DV'), 'id', i => `${i.code} – ${i.name}`, RQ.item_id, 'Tất cả')}</select></div><div><label>Kho</label><select id="rwh">${opts(S.meta.whs, 'id', 'name', RQ.wh_id, 'Tất cả')}</select></div>` : '';
   page('/reports', `<div class="toolbar">${periodPicker()}${extra}<button id="ref" class="pri">Xem</button><button id="prn">In</button><button id="xls">Xuất Excel</button><a class="btn" href="#/reports">Danh sách sổ</a></div>
     <div class="card" id="rpt">
       <div class="print-head"><div><b>Đơn vị:</b> ${esc(co.name)}<br><b>Địa chỉ:</b> ${esc(co.address || '')}<br><b>MST:</b> ${esc(co.tax_code || '')}</div><div style="text-align:right"><b>Mẫu số ${esc(code)}</b><br><i>(Kèm theo ${co.regime === 'TT58' ? 'Thông tư số 58/2026/TT-BTC' : 'Thông tư số 133/2016/TT-BTC'} của Bộ Tài chính)</i></div></div>
@@ -371,6 +401,7 @@ on(/^\/report\/(\w+)$/, async (key) => {
   bindPeriod(() => route());
   if ($('#racc')) $('#racc').onchange = e => RQ.account = e.target.value;
   if ($('#ritem')) $('#ritem').onchange = e => RQ.item_id = e.target.value;
+  if ($('#rwh')) $('#rwh').onchange = e => RQ.wh_id = e.target.value;
   $('#prn').onclick = () => window.print();
   $('#xls').onclick = () => {
     const html = `<html><head><meta charset="utf-8"></head><body>${$('#rpt').innerHTML.replace(/class="print-head"/, '').replace(/class="signs"/, '')}</body></html>`;
@@ -438,7 +469,10 @@ function renderReport(key, d, prev) {
       ${d.lines.map(l => tr([[esc(l.stt), 'c'], esc(l.name), [l.code, 'c'], l.value === null ? '' : [fmt0(l.value), 'n'], ...(isB01 ? [l.value === null ? '' : [fmt0(pv?.[l.code]), 'n']] : [])], /^(TÀI|NGUỒN|TỔNG|[A-Z]{1,4}$)/.test(l.name) || /^[A-Z]+$/.test(l.stt) || ['200', '500', '300', '400', '60', '20'].includes(l.code) ? 'b' : '')).join('')}</table>`;
   }
   if (key === 'NKC') {
-    return `<table><tr><th>Số hiệu</th><th>Ngày</th><th>Diễn giải</th><th>Đối tượng</th><th>TK Nợ</th><th>TK Có</th><th>Số tiền</th></tr>${d.map(x => tr([esc(x.so), [dvn(x.ngay), 'c'], esc(x.dien_giai), esc(x.doi_tuong), [x.no, 'c'], [x.co, 'c'], N(x.so_tien)])).join('')}${tr([['Cộng phát sinh', '', 6], N(d.reduce((s, x) => s + x.so_tien, 0))], 'b')}</table>`;
+    return `<table><tr><th>Số hiệu</th><th>Ngày</th><th>Diễn giải</th><th>TK Nợ</th><th>TK Có</th><th>Số tiền</th><th>Đối tượng Nợ</th><th>Đối tượng Có</th><th>Kho Nợ</th><th>Kho Có</th><th>Đối tượng THCP</th></tr>${d.map(x => tr([esc(x.so), [dvn(x.ngay), 'c'], esc(x.dien_giai), [x.no, 'c'], [x.co, 'c'], N(x.so_tien), esc(x.dt_no), esc(x.dt_co), esc(x.kho_no), esc(x.kho_co), esc(x.thcp)])).join('')}${tr([['Cộng phát sinh', '', 5], N(d.reduce((s, x) => s + x.so_tien, 0)), ['', '', 5]], 'b')}</table>`;
+  }
+  if (key === 'THCP') {
+    return d.map(g => `<h2>${esc(g.name)}</h2><table><tr><th>Số hiệu</th><th>Ngày</th><th>Diễn giải</th><th>TK Nợ</th><th>TK Có</th><th>Chi phí phát sinh</th><th>Giảm / kết chuyển</th><th>Lũy kế</th></tr>${g.rows.map(x => tr([esc(x.so), [dvn(x.ngay), 'c'], esc(x.dien_giai), [x.no, 'c'], [x.co, 'c'], N(x.phat_sinh), N(x.giam), N(x.luy_ke)])).join('')}${tr([['Cộng', '', 7], N(g.total)], 'b')}</table>`).join('') || '<p class="mut">Chưa có chi phí gắn với đối tượng THCP trong kỳ</p>';
   }
   if (key === 'SOCAI') {
     return `<h2>Tài khoản ${d.account} – ${esc(d.name)}</h2><table><tr><th>Số hiệu</th><th>Ngày</th><th>Diễn giải</th><th>TK đối ứng</th><th>Nợ</th><th>Có</th><th>Số dư</th></tr>${tr([['Số dư đầu kỳ', '', 6], N(d.open)], 'sub')}${d.rows.map(x => tr([esc(x.so), [dvn(x.ngay), 'c'], esc(x.dien_giai), [x.tk_doi_ung, 'c'], N(x.no), N(x.co), N(x.du)])).join('')}${tr([['Cộng phát sinh / Số dư cuối kỳ', '', 4], N(d.ps_no), N(d.ps_co), N(d.close)], 'b')}</table><p class="mut">Số dư dương: dư Nợ; số dư âm: dư Có.</p>`;

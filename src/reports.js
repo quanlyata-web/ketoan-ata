@@ -20,7 +20,11 @@ class Ctx {
     this.items = db.prepare('SELECT * FROM items WHERE company_id=? ORDER BY code').all(companyId);
     this.cash = db.prepare('SELECT * FROM cash_accounts WHERE company_id=? ORDER BY kind DESC, id').all(companyId);
     this.lines = db.prepare('SELECT * FROM business_lines WHERE company_id=? ORDER BY id').all(companyId);
+    this.whs = Object.fromEntries(db.prepare('SELECT * FROM warehouses WHERE company_id=?').all(companyId).map(w => [w.id, w]));
+    this.cos = Object.fromEntries(db.prepare('SELECT * FROM cost_objects WHERE company_id=?').all(companyId).map(w => [w.id, w]));
   }
+  whName(id) { return this.whs[id]?.name || ''; }
+  coName(id) { return this.cos[id] ? `${this.cos[id].code} – ${this.cos[id].name}` : ''; }
   // Số dư Nợ - Có của các TK theo tiền tố, tính đến hết ngày `upto` (bao gồm), lọc thêm tùy chọn
   bal(prefixes, upto, filter) {
     let s = 0;
@@ -37,8 +41,8 @@ class Ctx {
     const m = {};
     for (const r of this.rows) {
       if (upto && r.date > upto) break;
-      if (sw(r.debit, prefixes)) m[r.partner_id || 0] = (m[r.partner_id || 0] || 0) + r.amount;
-      if (sw(r.credit, prefixes)) m[r.partner_id || 0] = (m[r.partner_id || 0] || 0) - r.amount;
+      if (sw(r.debit, prefixes)) { const k = dP(r) || 0; m[k] = (m[k] || 0) + r.amount; }
+      if (sw(r.credit, prefixes)) { const k = cP(r) || 0; m[k] = (m[k] || 0) - r.amount; }
     }
     return m;
   }
@@ -48,6 +52,7 @@ class Ctx {
   partnerName(id) { return this.partners[id]?.name || ''; }
 }
 
+const dP = r => r.debit_partner_id || r.partner_id, cP = r => r.credit_partner_id || r.partner_id;
 const is911 = r => r.debit.startsWith('911') || r.credit.startsWith('911');
 
 // ===== Lợi nhuận / thuế dùng chung =====
@@ -90,7 +95,8 @@ function paidTo(c, acc, from, to) { return c.rows.filter(r => r.date >= from && 
 
 // ===== Sổ chung =====
 function nhatKyChung(c, from, to) {
-  return c.period(from, to).map(r => ({ ...c.ref(r), dien_giai: r.description, no: r.debit, co: r.credit, so_tien: r.amount, doi_tuong: c.partnerName(r.partner_id) }));
+  return c.period(from, to).map(r => ({ ...c.ref(r), dien_giai: r.description, no: r.debit, co: r.credit, so_tien: r.amount, doi_tuong: c.partnerName(r.partner_id),
+    dt_no: c.partnerName(r.debit_partner_id), dt_co: c.partnerName(r.credit_partner_id), kho_no: c.whName(r.debit_wh_id), kho_co: c.whName(r.credit_wh_id), thcp: c.coName(r.cost_object_id) }));
 }
 function soCai(c, acc, from, to) {
   const open = c.bal([acc], prevDay(from));
@@ -137,11 +143,11 @@ function soTien(c, from, to) {
     return { id: ca.id, name: ca.name, kind: ca.kind, bank_no: ca.bank_no, open, thu: rows.reduce((s, x) => s + x.thu, 0), chi: rows.reduce((s, x) => s + x.chi, 0), close: run, rows };
   });
 }
-function soKho(c, from, to, itemId) {
+function soKho(c, from, to, itemId, whId) {
   const res = [];
   for (const it of c.items.filter(i => i.kind !== 'DV' && (!itemId || i.id === +itemId))) {
-    const isIn = r => r.item_id === it.id && (r.kind === 'stock_in' || r.kind === 'open_stock');
-    const isOut = r => r.item_id === it.id && r.kind === 'stock_out';
+    const isIn = r => r.item_id === it.id && (r.kind === 'stock_in' || r.kind === 'open_stock') && (!whId || r.debit_wh_id === +whId);
+    const isOut = r => r.item_id === it.id && r.kind === 'stock_out' && (!whId || r.credit_wh_id === +whId);
     let oq = 0, ov = 0;
     for (const r of c.rows) { if (r.date >= from) break; if (isIn(r)) { oq += r.qty; ov += r.amount; } if (isOut(r)) { oq -= r.qty; ov -= r.amount; } }
     let q = oq, v = ov; const rows = [];
@@ -160,16 +166,20 @@ function soKho(c, from, to, itemId) {
 }
 const RECV = ['131', '1388', '141'], PAY = ['331', '3388', '3411', '3412'];
 function soCongNo(c, from, to) {
-  const ids = new Set(c.rows.filter(r => r.partner_id && (sw(r.debit, [...RECV, ...PAY]) || sw(r.credit, [...RECV, ...PAY]))).map(r => r.partner_id));
+  const ids = new Set(); for (const r of c.rows) { if (sw(r.debit, [...RECV, ...PAY]) && dP(r)) ids.add(dP(r)); if (sw(r.credit, [...RECV, ...PAY]) && cP(r)) ids.add(cP(r)); }
   const res = [];
   for (const pid of ids) {
-    const mine = r => r.partner_id === pid;
-    const openR = c.bal(RECV, prevDay(from), mine), openP = -c.bal(PAY, prevDay(from), mine);
+    const mine = r => dP(r) === pid || cP(r) === pid;
+    let openR = 0, openP = 0;
+    for (const r of c.rows) { if (r.date >= from) break;
+      if (dP(r) === pid) { if (sw(r.debit, RECV)) openR += r.amount; if (sw(r.debit, PAY)) openP -= r.amount; }
+      if (cP(r) === pid) { if (sw(r.credit, RECV)) openR -= r.amount; if (sw(r.credit, PAY)) openP += r.amount; } }
     let rr = openR, pp = openP; const rows = [];
     for (const r of c.period(from, to)) {
       if (!mine(r)) continue;
-      const pt = sw(r.debit, RECV) ? r.amount : 0, dt = sw(r.credit, RECV) ? r.amount : 0;
-      const ptr = sw(r.credit, PAY) ? r.amount : 0, dtr = sw(r.debit, PAY) ? r.amount : 0;
+      const dm = dP(r) === pid, cm = cP(r) === pid;
+      const pt = dm && sw(r.debit, RECV) ? r.amount : 0, dt = cm && sw(r.credit, RECV) ? r.amount : 0;
+      const ptr = cm && sw(r.credit, PAY) ? r.amount : 0, dtr = dm && sw(r.debit, PAY) ? r.amount : 0;
       if (!pt && !dt && !ptr && !dtr) continue;
       rr += pt - dt; pp += ptr - dtr;
       rows.push({ ...c.ref(r), dien_giai: r.description, phai_thu: pt, da_thu: dt, con_phai_thu: rr, phai_tra: ptr, da_tra: dtr, con_phai_tra: pp });
@@ -178,6 +188,21 @@ function soCongNo(c, from, to) {
     res.push({ id: pid, name: c.partnerName(pid), code: c.partners[pid]?.code, open_thu: openR, open_tra: openP, close_thu: rr, close_tra: pp, rows });
   }
   return res.sort((a, b) => (a.code || '').localeCompare(b.code || ''));
+}
+
+// Sổ chi phí theo đối tượng tập hợp chi phí
+function soTHCP(c, from, to) {
+  const ids = [...new Set(c.rows.filter(r => r.cost_object_id).map(r => r.cost_object_id))];
+  return ids.map(id => {
+    let run = 0; const rows = [];
+    for (const r of c.period(from, to)) {
+      if (r.cost_object_id !== id) continue;
+      const d = /^(15|6|8)/.test(r.debit) ? r.amount : 0, k = /^(15|6|8)/.test(r.credit) && !/^(15|6|8)/.test(r.debit) ? r.amount : 0;
+      run += d - k;
+      rows.push({ ...c.ref(r), dien_giai: r.description, no: r.debit, co: r.credit, phat_sinh: d, giam: k, luy_ke: run });
+    }
+    return { id, name: c.coName(id), rows, total: run };
+  }).filter(g => g.rows.length);
 }
 
 // ===== TT58/2026 – sổ DN siêu nhỏ =====
@@ -360,6 +385,7 @@ function bookList(company) {
     ];
     const books = all.map(([k, n]) => ({ key: k, name: n, required: req.includes(k), optional: k.startsWith('S4') })).filter(b => b.required || b.optional);
     const fin = [2, 4].includes(+company.tt58_group);
+    books.push({ key: 'THCP', name: 'Sổ chi phí theo đối tượng tập hợp chi phí', required: false, optional: true });
     books.push({ key: 'B01_DNSN', name: 'B01-DNSN Báo cáo tình hình tài chính', required: fin, optional: !fin });
     books.push({ key: 'B02_DNSN', name: 'B02-DNSN Báo cáo kết quả hoạt động kinh doanh', required: fin, optional: !fin });
     return books;
@@ -368,6 +394,7 @@ function bookList(company) {
     { key: 'NKC', name: 'S03a-DNN Sổ Nhật ký chung', required: true }, { key: 'SOCAI', name: 'S03b-DNN Sổ Cái', required: true },
     { key: 'TIEN', name: 'Sổ quỹ tiền mặt / Sổ tiền gửi ngân hàng', required: true }, { key: 'KHO', name: 'Sổ chi tiết vật liệu, dụng cụ, sản phẩm, hàng hóa', required: true },
     { key: 'CONGNO', name: 'Sổ chi tiết thanh toán với người mua, người bán', required: true },
+    { key: 'THCP', name: 'Sổ chi phí theo đối tượng tập hợp chi phí', required: false },
     { key: 'CDTK', name: 'F01-DNN Bảng cân đối tài khoản', required: true }, { key: 'B01_DNN', name: 'B01a-DNN Báo cáo tình hình tài chính', required: true },
     { key: 'B02_DNN', name: 'B02-DNN Báo cáo kết quả hoạt động kinh doanh', required: true },
   ];
@@ -378,7 +405,7 @@ function run(companyId, key, q) {
   const from = q.from || `${new Date().getFullYear()}-01-01`, to = q.to || `${new Date().getFullYear()}-12-31`;
   const map = {
     S1: () => S1(c, from, to), S2a: () => S2a(c, from, to), S3a: () => S3a(c, from, to), S2b: () => S2b(c, from, to),
-    S2c: () => soKho(c, from, to, q.item_id), KHO: () => soKho(c, from, to, q.item_id), S2d: () => soTien(c, from, to), TIEN: () => soTien(c, from, to),
+    S2c: () => soKho(c, from, to, q.item_id, q.wh_id), KHO: () => soKho(c, from, to, q.item_id, q.wh_id), THCP: () => soTHCP(c, from, to), S2d: () => soTien(c, from, to), TIEN: () => soTien(c, from, to),
     S3b: () => S3b(c, from, to), S4a: () => soCongNo(c, from, to), CONGNO: () => soCongNo(c, from, to), S4d: () => S4d(c, from, to),
     B01_DNSN: () => B01_DNSN(c, to), B02_DNSN: () => B02_DNSN(c, from, to),
     NKC: () => nhatKyChung(c, from, to), SOCAI: () => soCai(c, q.account || '111', from, to), CDTK: () => bangCanDoiTK(c, from, to),

@@ -91,6 +91,32 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 `);
 
+// ---- Nâng cấp cấu trúc (giữ dữ liệu cũ) ----
+db.exec(`
+CREATE TABLE IF NOT EXISTS warehouses (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  code TEXT NOT NULL, name TEXT NOT NULL, address TEXT, UNIQUE (company_id, code)
+);
+CREATE TABLE IF NOT EXISTS cost_objects (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  code TEXT NOT NULL, name TEXT NOT NULL, kind TEXT, UNIQUE (company_id, code)
+);`);
+function addCol(table, col, type) {
+  if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
+}
+for (const t of ['voucher_lines', 'journal']) for (const c of ['debit_partner_id', 'credit_partner_id', 'debit_wh_id', 'credit_wh_id', 'cost_object_id']) addCol(t, c, 'INTEGER');
+addCol('items', 'wh_id', 'INTEGER');
+// dữ liệu cũ: chép đối tượng chung sang vế phù hợp
+db.exec(`UPDATE journal SET debit_partner_id = partner_id WHERE partner_id IS NOT NULL AND debit_partner_id IS NULL AND credit_partner_id IS NULL AND (debit GLOB '13*' OR debit GLOB '14*' OR debit GLOB '33*' OR debit GLOB '34*');
+UPDATE journal SET credit_partner_id = partner_id WHERE partner_id IS NOT NULL AND credit_partner_id IS NULL AND (credit GLOB '13*' OR credit GLOB '14*' OR credit GLOB '33*' OR credit GLOB '34*');`);
+for (const c of db.prepare('SELECT id FROM companies WHERE id NOT IN (SELECT company_id FROM warehouses)').all())
+  db.prepare("INSERT INTO warehouses (company_id, code, name) VALUES (?, 'KHO01', 'Kho chính')").run(c.id);
+// dữ liệu cũ chưa có kho: gán kho đầu tiên của DN
+const W = "(SELECT MIN(id) FROM warehouses w WHERE w.company_id = journal.company_id)";
+db.exec(`UPDATE journal SET debit_wh_id = ${W} WHERE debit_wh_id IS NULL AND item_id IS NOT NULL AND kind IN ('stock_in','open_stock');
+UPDATE voucher_lines SET credit_wh_id = (SELECT MIN(w.id) FROM warehouses w JOIN vouchers v ON v.company_id = w.company_id WHERE v.id = voucher_lines.voucher_id)
+  WHERE credit_wh_id IS NULL AND item_id IS NOT NULL AND voucher_id IN (SELECT id FROM vouchers WHERE type IN ('BAN','XK'));`);
+
 function tx(fn) {
   db.exec('BEGIN');
   try { const r = fn(); db.exec('COMMIT'); return r; }

@@ -51,25 +51,34 @@ function buildEntries(company, v, lines) {
   const deduct = company.vat_method === 'KT';
   const E = (o) => out.push({ ...base, qty: 0, ...o, description: o.description || v.description || '' });
 
+  const isStockAcc = a => /^15[235-7]/.test(a || ''); // 152,153,155,156,157 (154 là chi phí dở dang)
+  const ext = l => ({ debit_partner_id: l.debit_partner_id || null, credit_partner_id: l.credit_partner_id || null, debit_wh_id: l.debit_wh_id || null, credit_wh_id: l.credit_wh_id || null, cost_object_id: l.cost_object_id || null });
   if (v.type === 'BAN') {
     const counter = cash ? cash.account_code : MAP.ar;
     for (const l of lines) {
       const it = l.item_id ? items.get(+l.item_id) : null;
-      const rev = l.account || (it ? ({ HH: MAP.rev_goods, TP: MAP.rev_fg, DV: MAP.rev_service }[it.kind] || '5118') : MAP.rev_service);
-      E({ line_id: l.id, debit: counter, credit: rev, amount: l.amount, debit_cash_id: cash?.id, item_id: it?.id, qty: l.qty, bl_id: l.bl_id || it?.bl_id || null, kind: 'revenue', description: l.description });
-      if (deduct && l.vat_amount > 0) E({ line_id: l.id, debit: counter, credit: MAP.vat_out, amount: l.vat_amount, debit_cash_id: cash?.id, kind: 'vat_out', description: 'Thuế GTGT đầu ra - ' + (l.description || v.description || '') });
+      const dr = l.account || counter;
+      const cr = l.account2 || (it ? ({ HH: MAP.rev_goods, TP: MAP.rev_fg, DV: MAP.rev_service }[it.kind] || '5118') : MAP.rev_service);
+      const x = ext(l); if (!x.debit_partner_id && !dr.startsWith('11')) x.debit_partner_id = v.partner_id || null;
+      const dcash = dr.startsWith('11') ? cash?.id : null;
+      E({ line_id: l.id, debit: dr, credit: cr, amount: l.amount, debit_cash_id: dcash, item_id: it?.id, qty: l.qty, bl_id: l.bl_id || it?.bl_id || null, kind: 'revenue', description: l.description, ...x });
+      if (deduct && l.vat_amount > 0) E({ line_id: l.id, debit: dr, credit: MAP.vat_out, amount: l.vat_amount, debit_cash_id: dcash, kind: 'vat_out', description: 'Thuế GTGT đầu ra - ' + (l.description || v.description || ''), debit_partner_id: x.debit_partner_id, cost_object_id: x.cost_object_id });
     }
   } else if (v.type === 'MUA') {
     const counter = cash ? cash.account_code : MAP.ap;
     for (const l of lines) {
       const it = l.item_id ? items.get(+l.item_id) : null;
-      const stocked = it && STOCK_KINDS.includes(it.kind);
-      const dr = l.account || (stocked ? stockAccount(it.kind) : MAP.admin_exp);
+      const stockedItem = it && STOCK_KINDS.includes(it.kind);
+      const dr = l.account || (stockedItem ? stockAccount(it.kind) : MAP.admin_exp);
+      const cr = l.account2 || counter;
+      const stocked = stockedItem && isStockAcc(dr);
+      const x = ext(l); if (!x.credit_partner_id && !cr.startsWith('11')) x.credit_partner_id = v.partner_id || null;
+      const ccash = cr.startsWith('11') ? cash?.id : null;
       const vatDeduct = deduct && v.has_invoice && l.vat_amount > 0;
       const cost = l.amount + (vatDeduct ? 0 : (l.vat_amount || 0));
-      E({ line_id: l.id, debit: dr, credit: counter, amount: cost, credit_cash_id: cash?.id, item_id: it?.id, qty: stocked ? l.qty : 0,
-          kind: stocked ? 'stock_in' : 'expense', cp_group: stocked ? null : (l.cp_group || defaultCpGroup(dr)), description: l.description });
-      if (vatDeduct) E({ line_id: l.id, debit: MAP.vat_in, credit: counter, amount: l.vat_amount, credit_cash_id: cash?.id, kind: 'vat_in', description: 'Thuế GTGT đầu vào - ' + (l.description || v.description || '') });
+      E({ line_id: l.id, debit: dr, credit: cr, amount: cost, credit_cash_id: ccash, item_id: it?.id, qty: stocked ? l.qty : 0,
+          kind: stocked ? 'stock_in' : 'expense', cp_group: stocked ? null : (l.cp_group || defaultCpGroup(dr)), description: l.description, ...x });
+      if (vatDeduct) E({ line_id: l.id, debit: MAP.vat_in, credit: cr, amount: l.vat_amount, credit_cash_id: ccash, kind: 'vat_in', description: 'Thuế GTGT đầu vào - ' + (l.description || v.description || ''), credit_partner_id: x.credit_partner_id });
     }
   } else if (v.type === 'THU') {
     if (!cash) throw new Error('Chưa chọn quỹ tiền / tài khoản ngân hàng');
@@ -96,16 +105,20 @@ function buildEntries(company, v, lines) {
   } else if (v.type === 'KHAC') {
     for (const l of lines) {
       if (!l.account || !l.account2) throw new Error('Nhập đủ TK Nợ và TK Có');
-      E({ line_id: l.id, debit: l.account, credit: l.account2, amount: l.amount, partner_id: l.partner_id || v.partner_id || null, kind: 'other',
-          cp_group: l.cp_group || defaultCpGroup(l.account), description: l.description });
+      const it = l.item_id ? items.get(+l.item_id) : null;
+      const stockedItem = it && STOCK_KINDS.includes(it.kind);
+      if (stockedItem && isStockAcc(l.account2) && !isStockAcc(l.account)) continue; // xuất kho: giá trị tự tính
+      const stockIn = stockedItem && isStockAcc(l.account);
+      E({ line_id: l.id, debit: l.account, credit: l.account2, amount: l.amount, partner_id: l.partner_id || v.partner_id || null, item_id: it?.id || null, qty: stockIn ? l.qty : 0,
+          kind: stockIn ? 'stock_in' : 'other', cp_group: l.cp_group || defaultCpGroup(l.account), description: l.description, ...ext(l) });
     }
   }
   for (const e of out) e.amount = round(e.amount);
   return out.filter(e => e.amount !== 0 || e.qty);
 }
 
-const insJournal = () => db.prepare(`INSERT INTO journal (company_id, voucher_id, line_id, src, date, debit, credit, amount, description, partner_id, item_id, qty, debit_cash_id, credit_cash_id, cp_group, bl_id, kind)
-  VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+const JCOLS = ['company_id', 'voucher_id', 'line_id', 'src', 'date', 'debit', 'credit', 'amount', 'description', 'partner_id', 'item_id', 'qty', 'debit_cash_id', 'credit_cash_id', 'cp_group', 'bl_id', 'kind', 'debit_partner_id', 'credit_partner_id', 'debit_wh_id', 'credit_wh_id', 'cost_object_id'];
+const insJournal = () => { const st = db.prepare(`INSERT INTO journal (${JCOLS.join(',')}) VALUES (${JCOLS.map(() => '?').join(',')})`); return { put: o => st.run(...JCOLS.map(c => o[c] ?? (c === 'qty' ? 0 : null))) }; };
 
 function saveVoucher(company, userId, input, id) {
   const type = input.type;
@@ -121,7 +134,8 @@ function saveVoucher(company, userId, input, id) {
     const vat_amount = l.vat_amount !== undefined && l.vat_amount !== '' && l.vat_amount !== null ? round(l.vat_amount) : round(amount * vat_rate / 100);
     return { item_id: l.item_id ? +l.item_id : null, description: l.description || '', qty, price, amount,
       vat_rate, vat_amount: (type === 'BAN' || type === 'MUA') ? vat_amount : 0,
-      bl_id: l.bl_id ? +l.bl_id : null, account: l.account || null, account2: l.account2 || null, cp_group: l.cp_group || null, partner_id: l.partner_id ? +l.partner_id : null };
+      bl_id: l.bl_id ? +l.bl_id : null, account: l.account || null, account2: l.account2 || null, cp_group: l.cp_group || null, partner_id: l.partner_id ? +l.partner_id : null,
+      debit_partner_id: +l.debit_partner_id || null, credit_partner_id: +l.credit_partner_id || null, debit_wh_id: +l.debit_wh_id || null, credit_wh_id: +l.credit_wh_id || null, cost_object_id: +l.cost_object_id || null };
   }).filter(l => l.amount || l.qty);
   if (!lines.length) throw new Error('Chứng từ chưa có dòng chi tiết');
   if (['XK', 'NK', 'BAN', 'MUA'].includes(type)) for (const l of lines) if (l.qty < 0) throw new Error('Số lượng không được âm');
@@ -150,14 +164,14 @@ function saveVoucher(company, userId, input, id) {
         .run(company.id, v.type, v.number, v.date, v.description, v.partner_id, v.cash_account_id, v.cash_account2_id, v.purpose, v.invoice_no, v.invoice_date, v.has_invoice, v.total, v.vat_total, userId);
       id = Number(r.lastInsertRowid);
     }
-    const insLine = db.prepare(`INSERT INTO voucher_lines (voucher_id, item_id, description, qty, price, amount, vat_rate, vat_amount, bl_id, account, account2, cp_group, partner_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    const insLine = db.prepare(`INSERT INTO voucher_lines (voucher_id, item_id, description, qty, price, amount, vat_rate, vat_amount, bl_id, account, account2, cp_group, partner_id, debit_partner_id, credit_partner_id, debit_wh_id, credit_wh_id, cost_object_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     for (const l of lines) {
-      const r = insLine.run(id, l.item_id, l.description, l.qty, l.price, l.amount, l.vat_rate, l.vat_amount, l.bl_id, l.account, l.account2, l.cp_group, l.partner_id);
+      const r = insLine.run(id, l.item_id, l.description, l.qty, l.price, l.amount, l.vat_rate, l.vat_amount, l.bl_id, l.account, l.account2, l.cp_group, l.partner_id, l.debit_partner_id, l.credit_partner_id, l.debit_wh_id, l.credit_wh_id, l.cost_object_id);
       l.id = Number(r.lastInsertRowid);
     }
     const entries = buildEntries(company, v, lines);
     const ins = insJournal();
-    for (const e of entries) ins.run(company.id, id, e.line_id || null, 'v', e.date, e.debit, e.credit, e.amount, e.description, e.partner_id || null, e.item_id || null, e.qty || 0, e.debit_cash_id || null, e.credit_cash_id || null, e.cp_group || null, e.bl_id || null, e.kind || null);
+    for (const e of entries) ins.put({ ...e, partner_id: e.partner_id || e.debit_partner_id || e.credit_partner_id || null, company_id: company.id, voucher_id: id, src: 'v' });
     db.prepare('INSERT INTO audit_log (company_id, user_id, action, detail) VALUES (?,?,?,?)').run(company.id, userId, input._edit ? 'sua_chung_tu' : 'luu_chung_tu', `${type} ${number}`);
     return id;
   });
@@ -171,8 +185,9 @@ function recalcCosts(companyId) {
     const items = db.prepare("SELECT * FROM items WHERE company_id=? AND kind IN ('HH','VL','DC','TP')").all(companyId);
     if (!items.length) return;
     const ins = db.prepare("SELECT item_id, date, qty, amount FROM journal WHERE company_id=? AND item_id IS NOT NULL AND kind IN ('stock_in','open_stock') ORDER BY date, id").all(companyId);
-    const outs = db.prepare(`SELECT v.id vid, v.type, v.date, v.description vdesc, v.partner_id, l.id lid, l.item_id, l.qty, l.account, l.cp_group, l.description
-      FROM voucher_lines l JOIN vouchers v ON v.id=l.voucher_id WHERE v.company_id=? AND v.type IN ('BAN','XK') AND l.item_id IS NOT NULL AND l.qty>0 ORDER BY v.date, v.id, l.id`).all(companyId);
+    const outs = db.prepare(`SELECT v.id vid, v.type, v.date, v.description vdesc, v.partner_id, l.id lid, l.item_id, l.qty, l.account, l.account2, l.cp_group, l.description, l.credit_wh_id, l.cost_object_id
+      FROM voucher_lines l JOIN vouchers v ON v.id=l.voucher_id WHERE v.company_id=? AND l.item_id IS NOT NULL AND l.qty>0
+      AND (v.type IN ('BAN','XK') OR (v.type='KHAC' AND l.account2 GLOB '15[235-7]*' AND NOT l.account GLOB '15[235-7]*')) ORDER BY v.date, v.id, l.id`).all(companyId);
     const insJ = insJournal();
     for (const it of items) {
       const acct = stockAccount(it.kind);
@@ -195,8 +210,10 @@ function recalcCosts(companyId) {
           val -= amt;
           const isSale = o.type === 'BAN';
           const dr = isSale ? MAP.cogs : (o.account || MAP.wip);
+          const cracc = o.type === 'KHAC' ? o.account2 : acct;
           const cp = isSale ? 'a' : (o.cp_group || (dr.startsWith('6') ? 'a' : null));
-          insJ.run(companyId, o.vid, o.lid, 'cost', o.date, dr, acct, amt, (isSale ? 'Giá vốn - ' : 'Xuất kho - ') + (o.description || it.name), o.partner_id, it.id, o.qty, null, null, cp, null, 'stock_out');
+          insJ.put({ company_id: companyId, voucher_id: o.vid, line_id: o.lid, src: 'cost', date: o.date, debit: dr, credit: cracc, amount: amt, description: (isSale ? 'Giá vốn - ' : 'Xuất kho - ') + (o.description || it.name),
+            item_id: it.id, qty: o.qty, cp_group: cp, kind: 'stock_out', credit_wh_id: o.credit_wh_id, cost_object_id: o.cost_object_id });
         });
       }
     }

@@ -93,6 +93,7 @@ function seedCompany(cid, regime) {
   const ins = db.prepare('INSERT OR IGNORE INTO accounts VALUES (?,?,?,?,?)');
   for (const [code, name, parent, nature] of reg.chart) ins.run(cid, code, name, parent, nature);
   db.prepare("INSERT INTO cash_accounts (company_id, name, kind, account_code) VALUES (?, 'Tiền mặt tại quỹ', 'TM', ?)").run(cid, MAP.cash);
+  db.prepare("INSERT INTO warehouses (company_id, code, name) VALUES (?, 'KHO01', 'Kho chính')").run(cid);
   const bl = db.prepare('INSERT INTO business_lines (company_id, name, vat_pct, cit_pct) VALUES (?,?,?,?)');
   for (const [n, v, c] of DEFAULT_LINES) bl.run(cid, n, v, c);
 }
@@ -147,6 +148,8 @@ co.get('/meta', wrap(req => ({
   items: db.prepare('SELECT * FROM items WHERE company_id=? ORDER BY code').all(cid(req)),
   cash: db.prepare('SELECT * FROM cash_accounts WHERE company_id=? ORDER BY kind DESC, id').all(cid(req)),
   lines: db.prepare('SELECT * FROM business_lines WHERE company_id=? ORDER BY id').all(cid(req)),
+  whs: db.prepare('SELECT * FROM warehouses WHERE company_id=? ORDER BY code').all(cid(req)),
+  cos: db.prepare('SELECT * FROM cost_objects WHERE company_id=? ORDER BY code').all(cid(req)),
   types: P.TYPE_NAMES, thu: P.THU_PURPOSES, chi: P.CHI_PURPOSES, cp_groups: CP_GROUPS, map: MAP, books: R.bookList(req.company),
 })));
 
@@ -169,7 +172,9 @@ co.put('/lock', managerOnly, wrap(req => {
 // Danh mục chung: partners, items, cash_accounts, business_lines
 const CATALOGS = {
   partners: ['code', 'name', 'tax_code', 'address', 'phone', 'is_customer', 'is_supplier', 'is_employee'],
-  items: ['code', 'name', 'unit', 'kind', 'sale_price', 'vat_rate', 'bl_id'],
+  items: ['code', 'name', 'unit', 'kind', 'sale_price', 'vat_rate', 'bl_id', 'wh_id'],
+  warehouses: ['code', 'name', 'address'],
+  cost_objects: ['code', 'name', 'kind'],
   cash_accounts: ['name', 'kind', 'bank_no', 'bank_name', 'account_code'],
   business_lines: ['name', 'vat_pct', 'cit_pct'],
 };
@@ -181,7 +186,7 @@ for (const [t, fields] of Object.entries(CATALOGS)) {
     if (!o.name) throw new Error('Nhập tên');
     return o;
   };
-  co.get('/' + t, wrap(req => db.prepare(`SELECT * FROM ${t} WHERE company_id=? ORDER BY ${t === 'cash_accounts' || t === 'business_lines' ? 'id' : 'code'}`).all(cid(req))));
+  co.get('/' + t, wrap(req => db.prepare(`SELECT * FROM ${t} WHERE company_id=? ORDER BY ${['cash_accounts', 'business_lines'].includes(t) ? 'id' : 'code'}`).all(cid(req))));
   co.post('/' + t, wrap(req => {
     const o = fix(req.body);
     const r = db.prepare(`INSERT INTO ${t} (company_id, ${fields.join(',')}) VALUES (?, ${fields.map(() => '?').join(',')})`).run(cid(req), ...fields.map(f => o[f]));
@@ -193,8 +198,8 @@ for (const [t, fields] of Object.entries(CATALOGS)) {
     return { ok: true };
   }));
   co.delete('/' + t + '/:id', wrap(req => {
-    const col = { partners: 'partner_id', items: 'item_id', cash_accounts: 'debit_cash_id', business_lines: 'bl_id' }[t];
-    const used = db.prepare(`SELECT 1 FROM journal WHERE company_id=? AND (${col}=?${t === 'cash_accounts' ? ' OR credit_cash_id=?' : ''}) LIMIT 1`).get(cid(req), +req.params.id, ...(t === 'cash_accounts' ? [+req.params.id] : []));
+    const cols = { partners: ['partner_id', 'debit_partner_id', 'credit_partner_id'], items: ['item_id'], cash_accounts: ['debit_cash_id', 'credit_cash_id'], business_lines: ['bl_id'], warehouses: ['debit_wh_id', 'credit_wh_id'], cost_objects: ['cost_object_id'] }[t];
+    const used = db.prepare(`SELECT 1 FROM journal WHERE company_id=? AND (${cols.map(c => c + '=?').join(' OR ')}) LIMIT 1`).get(cid(req), ...cols.map(() => +req.params.id));
     if (used) throw new Error('Đã phát sinh nghiệp vụ, không xóa được');
     db.prepare(`DELETE FROM ${t} WHERE id=? AND company_id=?`).run(+req.params.id, cid(req));
     return { ok: true };
@@ -251,7 +256,8 @@ co.put('/openings', wrap(req => {
   const cash = new Map(db.prepare('SELECT * FROM cash_accounts WHERE company_id=?').all(cid(req)).map(i => [i.id, i]));
   tx(() => {
     db.prepare("DELETE FROM journal WHERE company_id=? AND src='open'").run(cid(req));
-    const ins = db.prepare(`INSERT INTO journal (company_id, src, date, debit, credit, amount, description, partner_id, item_id, qty, debit_cash_id, credit_cash_id, kind) VALUES (?, 'open', '1900-01-01', ?, ?, ?, 'Số dư đầu kỳ', ?, ?, ?, ?, NULL, ?)`);
+    const defWh = db.prepare('SELECT MIN(id) id FROM warehouses WHERE company_id=?').get(cid(req))?.id || null;
+    const ins = db.prepare(`INSERT INTO journal (company_id, src, date, debit, credit, amount, description, partner_id, item_id, qty, debit_cash_id, credit_cash_id, kind, debit_partner_id, credit_partner_id, debit_wh_id) VALUES (?, 'open', '1900-01-01', ?, ?, ?, 'Số dư đầu kỳ', ?, ?, ?, ?, NULL, ?, ?, ?, ?)`);
     for (const r of rows) {
       let acc = r.account; const amt = Math.round(+r.amount || 0); if (!amt && !+r.qty) continue;
       let cashId = null, kind = 'open';
@@ -259,7 +265,9 @@ co.put('/openings', wrap(req => {
       if (r.cash_account_id) { const c = cash.get(+r.cash_account_id); acc = c.account_code; cashId = c.id; }
       if (!acc) throw new Error('Thiếu tài khoản cho số dư đầu kỳ');
       const side = r.side === 'C' ? 'C' : 'D';
-      ins.run(cid(req), side === 'D' ? acc : '000', side === 'D' ? '000' : acc, amt, r.partner_id ? +r.partner_id : null, r.item_id ? +r.item_id : null, +r.qty || 0, cashId, kind);
+      const pid = r.partner_id ? +r.partner_id : null;
+      ins.run(cid(req), side === 'D' ? acc : '000', side === 'D' ? '000' : acc, amt, pid, r.item_id ? +r.item_id : null, +r.qty || 0, cashId, kind,
+        side === 'D' ? pid : null, side === 'C' ? pid : null, kind === 'open_stock' ? (+r.wh_id || +items.get(+r.item_id)?.wh_id || defWh) : null);
     }
   });
   return { ok: true };
