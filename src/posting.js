@@ -129,6 +129,9 @@ function buildEntries(company, v, lines) {
     if (/^11[12]/.test(e.debit) && !e.debit_cash_id) e.debit_cash_id = findCash(e.debit)?.id || null;
     if (/^11[12]/.test(e.credit) && !e.credit_cash_id) e.credit_cash_id = findCash(e.credit)?.id || null;
   }
+  // Dòng nhập kho chưa chọn kho: lấy kho mặc định của mặt hàng, nếu không có thì kho đầu tiên
+  const defWh = db.prepare('SELECT MIN(id) id FROM warehouses WHERE company_id=?').get(company.id)?.id || null;
+  for (const e of out) if (e.item_id && isStockAcc(e.debit) && !e.debit_wh_id) e.debit_wh_id = items.get(+e.item_id)?.wh_id || defWh;
   for (const e of out) e.amount = round(e.amount);
   return out.filter(e => e.amount !== 0 || e.qty);
 }
@@ -211,6 +214,7 @@ function recalcCosts(companyId) {
       FROM voucher_lines l JOIN vouchers v ON v.id=l.voucher_id WHERE v.company_id=? AND l.item_id IS NOT NULL AND l.qty>0
       AND (v.type IN ('BAN','XK') OR (v.type='KHAC' AND l.account2 GLOB '15[235-7]*' AND NOT l.account GLOB '15[235-7]*')) ORDER BY v.date, v.id, l.id`).all(companyId);
     const insJ = insJournal();
+    const defWh = db.prepare('SELECT MIN(id) id FROM warehouses WHERE company_id=?').get(companyId)?.id || null;
     for (const it of items) {
       const acct = stockAccount(it.kind);
       const myIn = ins.filter(r => r.item_id === it.id);
@@ -235,7 +239,7 @@ function recalcCosts(companyId) {
           const cracc = o.type === 'KHAC' ? o.account2 : acct;
           const cp = isSale ? 'a' : (o.cp_group || (dr.startsWith('6') ? 'a' : null));
           insJ.put({ company_id: companyId, voucher_id: o.vid, line_id: o.lid, src: 'cost', date: o.date, debit: dr, credit: cracc, amount: amt, description: (isSale ? 'Giá vốn - ' : 'Xuất kho - ') + (o.description || it.name),
-            item_id: it.id, qty: o.qty, cp_group: cp, kind: 'stock_out', credit_wh_id: o.credit_wh_id, cost_object_id: o.cost_object_id });
+            item_id: it.id, qty: o.qty, cp_group: cp, kind: 'stock_out', credit_wh_id: o.credit_wh_id || it.wh_id || defWh, cost_object_id: o.cost_object_id });
         });
       }
     }

@@ -647,11 +647,103 @@ function BCQT(c, from, to) {
   return { lines: R.map(([stt, name, code]) => ({ stt, name, code, value: code ? r0(L[code]) : null })) };
 }
 
+// ===== Báo cáo tổng hợp quản trị (dùng chung mọi chế độ) =====
+const CN_ACCS = ['131', '135', '136', '137', '138', '141', '331', '334', '336', '338'];
+// Tổng hợp công nợ theo tài khoản chi tiết và đối tượng
+function tongHopCongNo(c, from, to, accFilter) {
+  const pfx = accFilter ? [accFilter] : CN_ACCS;
+  const m = new Map();
+  const get = (acc, pid) => { const k = acc + '|' + (pid || 0); if (!m.has(k)) m.set(k, { account: acc, partner_id: pid || null, open: 0, no: 0, co: 0 }); return m.get(k); };
+  for (const r of c.rows) {
+    if (r.date > to) break;
+    const isOpen = r.src === 'open' || r.date < from;
+    if (sw(r.debit, pfx)) { const g = get(r.debit, dP(r)); if (isOpen) g.open += r.amount; else g.no += r.amount; }
+    if (sw(r.credit, pfx)) { const g = get(r.credit, cP(r)); if (isOpen) g.open -= r.amount; else g.co += r.amount; }
+  }
+  const groups = {};
+  for (const g of m.values()) {
+    if (!g.open && !g.no && !g.co) continue;
+    const close = g.open + g.no - g.co;
+    const p = c.partners[g.partner_id];
+    (groups[g.account] = groups[g.account] || []).push({ code: p?.code || '', name: p ? p.name : '(Chưa chọn đối tượng)', dk_no: Math.max(0, g.open), dk_co: Math.max(0, -g.open), ps_no: g.no, ps_co: g.co, ck_no: Math.max(0, close), ck_co: Math.max(0, -close) });
+  }
+  return Object.keys(groups).sort().map(acc => {
+    const rows = groups[acc].sort((a, b) => (a.code + a.name).localeCompare(b.code + b.name));
+    const tot = Object.fromEntries(['dk_no', 'dk_co', 'ps_no', 'ps_co', 'ck_no', 'ck_co'].map(f => [f, rows.reduce((s, x) => s + x[f], 0)]));
+    return { account: acc, name: c.accName[acc] || '', rows, tot };
+  });
+}
+// Tổng hợp tồn kho theo TK, kho, mặt hàng (TK 154 theo đối tượng THCP)
+function tongHopTonKho(c, from, to, whFilter) {
+  const pfx = ['151', '152', '153', '154', '155', '156', '157'];
+  const m = new Map(); const items = Object.fromEntries(c.items.map(i => [i.id, i]));
+  const add = (acc, wh, r, sign, isOpen) => {
+    if (whFilter && +whFilter !== (wh || 0)) return;
+    const is154 = acc.startsWith('154'), key = [acc, is154 ? 0 : (wh || 0), is154 ? (r.cost_object_id || 0) : (r.item_id || 0)].join('|');
+    if (!m.has(key)) m.set(key, { account: acc, wh_id: is154 ? null : wh || null, item_id: is154 ? null : r.item_id || null, co_id: is154 ? r.cost_object_id || null : null, oq: 0, ov: 0, iq: 0, iv: 0, xq: 0, xv: 0 });
+    const g = m.get(key), q = !is154 && r.item_id ? (r.qty || 0) : 0;
+    if (isOpen) { g.oq += sign * q; g.ov += sign * r.amount; } else if (sign > 0) { g.iq += q; g.iv += r.amount; } else { g.xq += q; g.xv += r.amount; }
+  };
+  for (const r of c.rows) {
+    if (r.date > to) break;
+    const isOpen = r.src === 'open' || r.date < from;
+    const d = sw(r.debit, pfx), k = sw(r.credit, pfx);
+    if (d && k && r.debit === r.credit && (r.debit_wh_id || 0) === (r.credit_wh_id || 0)) continue;
+    if (d) add(r.debit, r.debit_wh_id, r, 1, isOpen);
+    if (k) add(r.credit, r.credit_wh_id, r, -1, isOpen);
+  }
+  const groups = {};
+  for (const g of m.values()) {
+    const cq = g.oq + g.iq - g.xq, cv = g.ov + g.iv - g.xv;
+    if (!g.ov && !g.iv && !g.xv && !g.oq && !g.iq && !g.xq) continue;
+    const it = items[g.item_id];
+    (groups[g.account] = groups[g.account] || []).push({ code: it?.code || (g.co_id ? c.cos[g.co_id]?.code : '') || '', name: it?.name || (g.co_id ? c.cos[g.co_id]?.name : '') || '(Không chi tiết)', unit: it?.unit || '', kho: c.whName(g.wh_id),
+      dk_sl: g.oq, dk_gt: r0(g.ov), n_sl: g.iq, n_gt: r0(g.iv), x_sl: g.xq, x_gt: r0(g.xv), ck_sl: cq, ck_gt: r0(cv) });
+  }
+  return Object.keys(groups).sort().map(acc => {
+    const rows = groups[acc].sort((a, b) => (a.kho + a.code).localeCompare(b.kho + b.code));
+    const tot = Object.fromEntries(['dk_gt', 'n_gt', 'x_gt', 'ck_gt'].map(f => [f, rows.reduce((s, x) => s + x[f], 0)]));
+    return { account: acc, name: c.accName[acc] || '', rows, tot };
+  });
+}
+// Lãi lỗ theo đối tượng THCP (không gồm chi phí sản xuất 62x/154 chưa kết chuyển và thuế TNDN)
+function laiLoTHCP(c, from, to) {
+  const m = new Map();
+  const get = id => { if (!m.has(id)) m.set(id, { dt: 0, gt: 0, gv: 0, cpql: 0, cpk: 0 }); return m.get(id); };
+  const cls = a => {
+    if (/^5/.test(a)) return a.startsWith('521') ? 'gt' : 'dt';
+    if (/^7/.test(a)) return 'dt';
+    if (a.startsWith('632')) return 'gv';
+    if (/^(641|642|611|612)/.test(a)) return 'cpql';
+    if (/^(635|615|811|812)/.test(a)) return 'cpk';
+    return null;
+  };
+  for (const r of c.period(from, to)) {
+    if (is911(r)) continue;
+    const id = r.cost_object_id || 0;
+    const cd = cls(r.debit), ck = cls(r.credit);
+    if (cd) { const g = get(id); if (cd === 'dt') g.gt += r.amount; else g[cd] += r.amount; }
+    if (ck) { const g = get(id); if (ck === 'dt') g.dt += r.amount; else if (ck === 'gt') g.gt -= r.amount; else g[ck] -= r.amount; }
+  }
+  const rows = [...m.entries()].map(([id, g]) => {
+    const dtt = g.dt - g.gt, lg = dtt - g.gv, ln = lg - g.cpql - g.cpk;
+    return { id, code: c.cos[id]?.code || '', name: id ? c.cos[id]?.name || '' : '(Không xác định đối tượng)', doanh_thu: r0(g.dt), giam_tru: r0(g.gt), dt_thuan: r0(dtt), gia_von: r0(g.gv), lai_gop: r0(lg), cp_ql: r0(g.cpql), cp_khac: r0(g.cpk), lai_lo: r0(ln), ty_suat: dtt ? Math.round(ln / dtt * 1000) / 10 : null };
+  }).filter(x => x.doanh_thu || x.giam_tru || x.gia_von || x.cp_ql || x.cp_khac).sort((a, b) => (a.id ? 0 : 1) - (b.id ? 0 : 1) || a.code.localeCompare(b.code));
+  const tot = Object.fromEntries(['doanh_thu', 'giam_tru', 'dt_thuan', 'gia_von', 'lai_gop', 'cp_ql', 'cp_khac', 'lai_lo'].map(f => [f, rows.reduce((s, x) => s + x[f], 0)]));
+  return { rows, tot };
+}
+const TH_BOOKS = [
+  { key: 'THCN', name: 'Bảng tổng hợp công nợ (131, 136, 138, 141, 331, 334, 338...)', required: false, optional: true, nocode: true },
+  { key: 'THTK', name: 'Bảng tổng hợp nhập – xuất – tồn kho (151–157)', required: false, optional: true, nocode: true },
+  { key: 'LLTHCP', name: 'Báo cáo lãi lỗ theo đối tượng THCP', required: false, optional: true, nocode: true },
+];
+
 // Danh mục sổ theo chế độ và nhóm
 const TT58_BOOKS = {
   1: ['S1'], 2: ['S2a', 'S2b', 'S2c', 'S2d'], 3: ['S3a', 'S3b'], 4: ['S2b', 'S2c', 'S2d', 'S3b'],
 };
-function bookList(company) {
+function bookList(company) { return bookList0(company).concat(TH_BOOKS); }
+function bookList0(company) {
   if (company.regime === 'TT58') {
     const req = TT58_BOOKS[company.tt58_group] || [];
     const all = [
@@ -705,6 +797,7 @@ function run(companyId, key, q) {
     B01_DNSN: () => B01_DNSN(c, to), B02_DNSN: () => B02_DNSN(c, from, to),
     NKC: () => nhatKyChung(c, from, to), SOCAI: () => soCai(c, q.account || '111', from, to), CDTK: () => bangCanDoiTK(c, from, to),
     B01_DNN: () => B01_DNN(c, to), B02_DNN: () => B02_DNN(c, from, to),
+    THCN: () => tongHopCongNo(c, from, to, q.acc), THTK: () => tongHopTonKho(c, from, to, q.wh_id), LLTHCP: () => laiLoTHCP(c, from, to),
     B01_BCTC: () => B01_BCTC(c, to), B02_BCTC: () => B02_BCTC(c, from, to), BCQT: () => BCQT(c, from, to),
     B01_DN: () => B01_DN(c, to, c.company.regime), B02_DN: () => B02_DN(c, from, to, c.company.regime),
   };

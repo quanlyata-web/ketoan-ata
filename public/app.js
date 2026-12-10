@@ -384,16 +384,18 @@ let RQ = {};
 on(/^\/report\/(\w+)$/, async (key) => {
   if (needCompany()) return;
   const book = S.meta.books.find(b => b.key === key) || { name: key };
-  const q = new URLSearchParams({ from: Q.from, to: Q.to, ...(RQ.account ? { account: RQ.account } : {}), ...(RQ.item_id ? { item_id: RQ.item_id } : {}), ...(RQ.wh_id ? { wh_id: RQ.wh_id } : {}) });
+  const q = new URLSearchParams({ from: Q.from, to: Q.to, ...(RQ.account ? { account: RQ.account } : {}), ...(RQ.item_id ? { item_id: RQ.item_id } : {}), ...(RQ.wh_id ? { wh_id: RQ.wh_id } : {}), ...(RQ.acc ? { acc: RQ.acc } : {}) });
   const r = await api('GET', C(`/reports/${key}?${q}`));
   let prev = null;
   if (key.startsWith('B01')) { const d = new Date(Q.from + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); prev = await api('GET', C(`/reports/${key}?to=${d.toISOString().slice(0, 10)}&from=1900-01-01`)); }
-  const co = S.meta.company, [code, ...rest] = book.name.split(' ');
+  const co = S.meta.company, [code, ...rest] = book.nocode ? ['', book.name] : book.name.split(' ');
   const extra = key === 'SOCAI' ? `<div><label>Tài khoản</label><select id="racc">${S.meta.accounts.map(a => `<option value="${a.code}" ${a.code === (RQ.account || '111') ? 'selected' : ''}>${a.code} – ${esc(a.name)}</option>`).join('')}</select></div>`
+    : key === 'THCN' ? `<div><label>Tài khoản</label><select id="racc2"><option value="">Tất cả TK công nợ</option>${S.meta.accounts.filter(a => /^(13[1-8]|141|33[1-8])/.test(a.code)).map(a => `<option value="${a.code}" ${a.code === RQ.acc ? 'selected' : ''}>${a.code} – ${esc(a.name)}</option>`).join('')}</select></div>`
+    : key === 'THTK' ? `<div><label>Kho</label><select id="rwh">${opts(S.meta.whs, 'id', 'name', RQ.wh_id, 'Tất cả')}</select></div>`
     : ['S2c', 'KHO'].includes(key) ? `<div><label>Mặt hàng</label><select id="ritem">${opts(S.meta.items.filter(i => i.kind !== 'DV'), 'id', i => `${i.code} – ${i.name}`, RQ.item_id, 'Tất cả')}</select></div><div><label>Kho</label><select id="rwh">${opts(S.meta.whs, 'id', 'name', RQ.wh_id, 'Tất cả')}</select></div>` : '';
   page('/reports', `<div class="toolbar">${periodPicker()}${extra}<button id="ref" class="pri">Xem</button><button id="prn">In</button><button id="xls">Xuất Excel</button><a class="btn" href="#/reports">Danh sách sổ</a></div>
     <div class="card" id="rpt">
-      <div class="print-head"><div><b>Đơn vị:</b> ${esc(co.name)}<br><b>Địa chỉ:</b> ${esc(co.address || '')}<br><b>MST:</b> ${esc(co.tax_code || '')}</div><div style="text-align:right"><b>Mẫu số ${esc(code)}</b><br><i>(Kèm theo ${({ TT58: 'Thông tư số 58/2026/TT-BTC ngày 25/5/2026', TT133: 'Thông tư số 133/2016/TT-BTC ngày 26/8/2016', TT99: 'Thông tư số 99/2025/TT-BTC ngày 27/10/2025', TT200: 'Thông tư số 200/2014/TT-BTC ngày 22/12/2014', TT24: 'Thông tư số 24/2024/TT-BTC ngày 17/4/2024' })[co.regime] || ''} của Bộ Tài chính)</i></div></div>
+      <div class="print-head"><div><b>Đơn vị:</b> ${esc(co.name)}<br><b>Địa chỉ:</b> ${esc(co.address || '')}<br><b>MST:</b> ${esc(co.tax_code || '')}</div><div style="text-align:right">${code ? `<b>Mẫu số ${esc(code)}</b><br>` : ''}<i>(Kèm theo ${({ TT58: 'Thông tư số 58/2026/TT-BTC ngày 25/5/2026', TT133: 'Thông tư số 133/2016/TT-BTC ngày 26/8/2016', TT99: 'Thông tư số 99/2025/TT-BTC ngày 27/10/2025', TT200: 'Thông tư số 200/2014/TT-BTC ngày 22/12/2014', TT24: 'Thông tư số 24/2024/TT-BTC ngày 17/4/2024' })[co.regime] || ''} của Bộ Tài chính)</i></div></div>
       <div class="rpt-title"><h2>${esc(rest.join(' ') || code)}</h2><div>${key.startsWith('B01') ? `Tại ngày ${dvn(Q.to)}` : `Từ ngày ${dvn(Q.from)} đến ngày ${dvn(Q.to)}`}</div><div class="mut">Đơn vị tính: đồng</div></div>
       ${renderReport(key, r.data, prev?.data)}
       <div class="signs"><div><b>NGƯỜI LẬP BIỂU</b><br><i>(Ký, họ tên)</i></div><div><b>${co.regime === 'TT58' ? 'NGƯỜI PHỤ TRÁCH KẾ TOÁN' : 'KẾ TOÁN TRƯỞNG'}</b><br><i>(Ký, họ tên)</i><br><br><br><br>${esc(co.chief_accountant || '')}</div><div>Ngày ... tháng ... năm ...<br><b>${co.regime === 'TT24' ? 'THỦ TRƯỞNG ĐƠN VỊ' : 'NGƯỜI ĐẠI DIỆN THEO PHÁP LUẬT'}</b><br><i>(Ký, họ tên, đóng dấu)</i><br><br><br>${esc(co.legal_rep || '')}</div></div>
@@ -402,6 +404,7 @@ on(/^\/report\/(\w+)$/, async (key) => {
   if ($('#racc')) $('#racc').onchange = e => RQ.account = e.target.value;
   if ($('#ritem')) $('#ritem').onchange = e => RQ.item_id = e.target.value;
   if ($('#rwh')) $('#rwh').onchange = e => RQ.wh_id = e.target.value;
+  if ($('#racc2')) $('#racc2').onchange = e => RQ.acc = e.target.value;
   $('#prn').onclick = () => window.print();
   $('#xls').onclick = () => {
     const html = `<html><head><meta charset="utf-8"></head><body>${$('#rpt').innerHTML.replace(/class="print-head"/, '').replace(/class="signs"/, '')}</body></html>`;
@@ -470,6 +473,23 @@ function renderReport(key, d, prev) {
   }
   if (key === 'NKC') {
     return `<table><tr><th>Số hiệu</th><th>Ngày</th><th>Diễn giải</th><th>TK Nợ</th><th>TK Có</th><th>Số tiền</th><th>Đối tượng Nợ</th><th>Đối tượng Có</th><th>Kho Nợ</th><th>Kho Có</th><th>Đối tượng THCP</th></tr>${d.map(x => tr([esc(x.so), [dvn(x.ngay), 'c'], esc(x.dien_giai), [x.no, 'c'], [x.co, 'c'], N(x.so_tien), esc(x.dt_no), esc(x.dt_co), esc(x.kho_no), esc(x.kho_co), esc(x.thcp)])).join('')}${tr([['Cộng phát sinh', '', 5], N(d.reduce((s, x) => s + x.so_tien, 0)), ['', '', 5]], 'b')}</table>`;
+  }
+  if (key === 'THCN') {
+    const H = '<tr><th rowspan="2">Mã</th><th rowspan="2">Đối tượng</th><th colspan="2">Số dư đầu kỳ</th><th colspan="2">Số phát sinh</th><th colspan="2">Số dư cuối kỳ</th></tr><tr><th>Nợ</th><th>Có</th><th>Nợ</th><th>Có</th><th>Nợ</th><th>Có</th></tr>';
+    const F = ['dk_no', 'dk_co', 'ps_no', 'ps_co', 'ck_no', 'ck_co'];
+    return d.map(g => `<h2>Tài khoản ${g.account} – ${esc(g.name)}</h2><table>${H}${g.rows.map(x => tr([esc(x.code), esc(x.name), ...F.map(f => N(x[f]))])).join('')}${tr([['Cộng', '', 2], ...F.map(f => N(g.tot[f]))], 'b')}</table>`).join('') || '<p class="mut">Không có số liệu</p>';
+  }
+  if (key === 'THTK') {
+    const H = '<tr><th rowspan="2">Mã</th><th rowspan="2">Tên vật tư, hàng hóa / đối tượng</th><th rowspan="2">ĐVT</th><th rowspan="2">Kho</th><th colspan="2">Tồn đầu kỳ</th><th colspan="2">Nhập trong kỳ</th><th colspan="2">Xuất trong kỳ</th><th colspan="2">Tồn cuối kỳ</th></tr><tr><th>SL</th><th>Giá trị</th><th>SL</th><th>Giá trị</th><th>SL</th><th>Giá trị</th><th>SL</th><th>Giá trị</th></tr>';
+    const Q2 = v => [v ? fmt(v) : '', 'n'];
+    return d.map(g => `<h2>Tài khoản ${g.account} – ${esc(g.name)}</h2><table>${H}${g.rows.map(x => tr([esc(x.code), esc(x.name), esc(x.unit), esc(x.kho), Q2(x.dk_sl), N(x.dk_gt), Q2(x.n_sl), N(x.n_gt), Q2(x.x_sl), N(x.x_gt), Q2(x.ck_sl), N(x.ck_gt)])).join('')}${tr([['Cộng', '', 4], ['', ''], N(g.tot.dk_gt), ['', ''], N(g.tot.n_gt), ['', ''], N(g.tot.x_gt), ['', ''], N(g.tot.ck_gt)], 'b')}</table>`).join('') || '<p class="mut">Không có số liệu</p>';
+  }
+  if (key === 'LLTHCP') {
+    const F = ['doanh_thu', 'giam_tru', 'dt_thuan', 'gia_von', 'lai_gop', 'cp_ql', 'cp_khac', 'lai_lo'];
+    return `<table><tr><th>Mã</th><th>Đối tượng THCP</th><th>Doanh thu</th><th>Giảm trừ</th><th>Doanh thu thuần</th><th>Giá vốn</th><th>Lãi gộp</th><th>Chi phí bán hàng, quản lý</th><th>Chi phí tài chính, khác</th><th>Lãi (lỗ)</th><th>Tỷ suất LN/DT</th></tr>
+      ${d.rows.map(x => tr([esc(x.code), esc(x.name), ...F.map(f => N(x[f])), [x.ty_suat === null ? '' : x.ty_suat + '%', 'n']])).join('')}
+      ${tr([['Tổng cộng', '', 2], ...F.map(f => N(d.tot[f])), [d.tot.dt_thuan ? Math.round(d.tot.lai_lo / d.tot.dt_thuan * 1000) / 10 + '%' : '', 'n']], 'b')}</table>
+      <p class="mut">Số liệu lấy theo cột "Đối tượng THCP" trên dòng hạch toán (doanh thu, giá vốn, chi phí). Dòng không chọn đối tượng gom vào "(Không xác định đối tượng)". Không gồm chi phí sản xuất 621, 622, 623, 627, 154 chưa kết chuyển vào giá vốn và chi phí thuế TNDN.</p>`;
   }
   if (key === 'THCP') {
     return d.map(g => `<h2>${esc(g.name)}</h2><table><tr><th>Số hiệu</th><th>Ngày</th><th>Diễn giải</th><th>TK Nợ</th><th>TK Có</th><th>Chi phí phát sinh</th><th>Giảm / kết chuyển</th><th>Lũy kế</th></tr>${g.rows.map(x => tr([esc(x.so), [dvn(x.ngay), 'c'], esc(x.dien_giai), [x.no, 'c'], [x.co, 'c'], N(x.phat_sinh), N(x.giam), N(x.luy_ke)])).join('')}${tr([['Cộng', '', 7], N(g.total)], 'b')}</table>`).join('') || '<p class="mut">Chưa có chi phí gắn với đối tượng THCP trong kỳ</p>';
