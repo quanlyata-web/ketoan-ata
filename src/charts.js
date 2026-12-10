@@ -211,7 +211,7 @@ const REGIMES = {
 const MAP = {
   cash: '1111', bank: '1121', ar: '131', ap: '331', vat_in: '1331', vat_out: '33311', cit: '3334', pit: '3335',
   other_tax: '33382', fee: '3339', salary: '334', ins: '3383', advance: '141', loan: '3411',
-  capital: '4111', retained: '4212', funds: '418', fixed: '2111', dep: '2141', prepaid: '242', wip: '154',
+  dep_exp: '6422', capital: '4111', retained: '4212', funds: '418', fixed: '2111', dep: '2141', prepaid: '242', wip: '154',
   rev_goods: '5111', rev_fg: '5112', rev_service: '5113', fin_rev: '515', other_inc: '711',
   cogs: '632', fin_exp: '635', sell_exp: '6421', admin_exp: '6422', other_exp: '811', cit_exp: '821',
   other_recv: '1388', other_pay: '3388',
@@ -220,9 +220,9 @@ const MAP = {
 
 // TK mặc định riêng theo chế độ: TT99/TT200 tách 641 (bán hàng) và 642 (quản lý DN) có TK cấp 2 theo yếu tố chi phí
 const MAP_OVERRIDE = {
-  TT99: { sell_exp: '6418', admin_exp: '6428', svc_exp: '6427' },
-  TT200: { sell_exp: '6418', admin_exp: '6428', svc_exp: '6427' },
-  TT24: { ins: '3321', loan: '341', capital: '411', retained: '421', funds: '4311', other_tax: '3337', fee: '3332', prepaid: '242',
+  TT99: { sell_exp: '6418', admin_exp: '6428', svc_exp: '6427', dep_exp: '6424' },
+  TT200: { sell_exp: '6418', admin_exp: '6428', svc_exp: '6427', dep_exp: '6424' },
+  TT24: { dep_exp: '6123', ins: '3321', loan: '341', capital: '411', retained: '421', funds: '4311', other_tax: '3337', fee: '3332', prepaid: '242',
     rev_goods: '5311', rev_fg: '5311', rev_service: '5311', rev_other: '5311', fin_exp: '615', sell_exp: '641', admin_exp: '6122', svc_exp: '6122', advance: '1411' },
 };
 const mapFor = regime => ({ ...MAP, svc_exp: MAP.admin_exp, rev_other: '5118', ...(MAP_OVERRIDE[regime] || {}) });

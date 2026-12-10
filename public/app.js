@@ -39,6 +39,7 @@ function shell(active, content) {
     <div class="grp">Danh mục</div>
     ${L('/cat/partners', 'Khách hàng, NCC')}${L('/cat/items', 'Hàng hóa, dịch vụ')}${L('/cat/cash_accounts', 'Quỹ tiền, ngân hàng')}${L('/cat/warehouses', 'Kho')}${L('/cat/cost_objects', 'Đối tượng THCP')}${L('/cat/business_lines', 'Ngành nghề, tỷ lệ thuế')}
     ${tt58 ? '' : L('/accounts', 'Hệ thống tài khoản')}${L('/openings', 'Số dư đầu kỳ')}
+    <div class="grp">Tài sản</div>${L('/cat/assets', 'TSCĐ, CCDC, CP trả trước')}${L('/khauhao', 'Khấu hao, phân bổ')}
     <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
     ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${L('/password', 'Đổi mật khẩu')}
@@ -273,6 +274,23 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
 });
 on(/^\/voucher\/new\/(\w+)\?\d+$/, async (t) => { location.hash = '#/voucher/new/' + t; });
 
+// ---------------- Khấu hao, phân bổ ----------------
+let KP = new Date().toISOString().slice(0, 7);
+on(/^\/khauhao$/, async () => {
+  if (needCompany()) return;
+  const d = await api('GET', C('/depreciation?period=' + KP));
+  const sum = d.lines.reduce((s, x) => s + x.amount, 0);
+  page('/khauhao', `<h1>Tính khấu hao TSCĐ, phân bổ chi phí</h1>
+    <div class="toolbar"><div><label>Kỳ (tháng)</label><input type="month" id="kp" value="${KP}"></div><button id="xem">Xem</button>${canWrite() ? `<button class="pri" id="run">${d.voucher ? 'Tính lại và lập lại chứng từ' : 'Lập chứng từ khấu hao, phân bổ'}</button>` : ''}<a class="btn" href="#/cat/assets">Danh mục TSCĐ, CP trả trước</a></div>
+    ${d.voucher ? `<p class="tag">Đã lập chứng từ <a href="#/voucher/${d.voucher.id}">${esc(d.voucher.number)}</a> – ${fmt(d.voucher.total)} đ. Bấm "Tính lại" sẽ xóa chứng từ cũ và lập lại theo danh mục hiện tại.</p>` : ''}
+    <div class="card"><table><tr><th>Mã</th><th>Tên</th><th>Loại</th><th>TK Nợ</th><th>TK Có</th><th>Nguyên giá / giá trị</th><th>Lũy kế trước kỳ</th><th>Số trích kỳ này</th><th>Lũy kế sau kỳ</th></tr>
+    ${d.lines.map(x => tr([esc(x.code), esc(x.name), AKINDS[x.kind], [x.debit, 'c'], [x.credit, 'c'], N(x.cost), N(x.before), N(x.amount), N(x.after)])).join('') || '<tr><td colspan="9" class="c mut">Không có tài sản / khoản chi phí cần trích trong kỳ</td></tr>'}
+    ${tr([['Tổng cộng', '', 7], N(sum), ['', '']], 'b')}</table></div>`);
+  $('#xem').onclick = () => { KP = $('#kp').value; route(); };
+  $('#kp').onchange = () => { KP = $('#kp').value; route(); };
+  if ($('#run')) $('#run').onclick = async () => { try { const r = await api('POST', C('/depreciation'), { period: $('#kp').value }); toast(r.id ? `Đã lập chứng từ (${r.count} dòng, ${fmt(r.total)} đ)` : 'Không có số cần trích'); route(); } catch (e) { toast(e.message, true); } };
+});
+
 // ---------------- Danh mục ----------------
 const CAT = {
   partners: { title: 'Khách hàng, nhà cung cấp, nhân viên', cols: [['code', 'Mã'], ['name', 'Tên'], ['tax_code', 'MST'], ['address', 'Địa chỉ'], ['phone', 'Điện thoại'], ['is_customer', 'Khách hàng', 'bool'], ['is_supplier', 'NCC', 'bool'], ['is_employee', 'Nhân viên', 'bool']] },
@@ -282,13 +300,24 @@ const CAT = {
   cost_objects: { title: 'Đối tượng tập hợp chi phí', note: 'Công trình, đơn hàng, sản phẩm, bộ phận... dùng để tập hợp chi phí sản xuất, kinh doanh.', cols: [['code', 'Mã'], ['name', 'Tên đối tượng'], ['kind', 'Loại (công trình, đơn hàng, sản phẩm...)']] },
   business_lines: { title: 'Ngành nghề và tỷ lệ % tính thuế', note: 'Tỷ lệ % GTGT theo Luật Thuế GTGT 2024 (phương pháp trực tiếp); tỷ lệ % TNDN theo Điều 11 Luật Thuế TNDN 2025 và Điều 12 Nghị định 320/2025/NĐ-CP (DN doanh thu năm ≤ 3 tỷ đồng). Anh/chị kiểm tra và chỉnh theo thực tế.', cols: [['name', 'Tên ngành nghề'], ['vat_pct', '% GTGT', 'num'], ['cit_pct', '% TNDN', 'num']] },
 };
+CAT.assets = { title: 'TSCĐ, công cụ dụng cụ, chi phí chờ phân bổ', note: 'Loại "TSCĐ": khấu hao đường thẳng theo tháng, tháng đầu và tháng thôi trích tính theo số ngày (TT 45/2013/TT-BTC); đơn vị HCSN có thể chọn "Hao mòn theo năm" (tính 1 lần vào tháng 12). Loại "Phân bổ": chi phí chờ phân bổ, CCDC (TK 242) phân bổ đều theo số kỳ. Để trống TK thì phần mềm lấy TK mặc định theo chế độ kế toán. Lũy kế đầu kỳ: số đã khấu hao / phân bổ trước khi dùng phần mềm.',
+  cols: [['code', 'Mã'], ['name', 'Tên tài sản / khoản chi phí'], ['kind', 'Loại', 'akind'], ['cost', 'Nguyên giá / giá trị', 'num'], ['start_date', 'Ngày bắt đầu tính', 'date'], ['months', 'Số tháng SD / số kỳ PB', 'num'],
+    ['accum_open', 'Lũy kế đầu kỳ', 'num'], ['asset_account', 'TK tài sản', 'acc'], ['dep_account', 'TK khấu hao / TK Có', 'acc'], ['exp_account', 'TK chi phí', 'acc'], ['cost_object_id', 'Đối tượng THCP', 'co'], ['method', 'Cách tính', 'method'], ['stop_date', 'Ngày thôi trích', 'date'], ['posted', 'Đã trích (phần mềm)', 'ro']] };
+const AKINDS = { TS: 'TSCĐ', PB: 'Phân bổ (242, CCDC)' }, METHODS = { M: 'Theo tháng', Y: 'Hao mòn theo năm (HCSN)' };
 const KINDS = { HH: 'Hàng hóa', VL: 'Nguyên vật liệu', DC: 'Công cụ dụng cụ', TP: 'Thành phẩm', DV: 'Dịch vụ' };
 on(/^\/cat\/(\w+)$/, async (t) => {
   if (needCompany()) return;
   const cfg = CAT[t], list = await api('GET', C('/' + t));
-  const show = (c, x) => c[2] === 'bool' ? (x[c[0]] ? '✓' : '') : c[2] === 'kind' ? KINDS[x[c[0]]] : c[2] === 'cashkind' ? (x[c[0]] === 'NH' ? 'Ngân hàng' : 'Tiền mặt') : c[2] === 'bl' ? (S.meta.lines.find(l => l.id === x[c[0]])?.name || '') : c[2] === 'wh' ? (S.meta.whs.find(l => l.id === x[c[0]])?.name || '') : c[2] === 'num' ? fmtQ(x[c[0]]) : esc(x[c[0]]);
+  const show = (c, x) => c[2] === 'bool' ? (x[c[0]] ? '✓' : '') : c[2] === 'kind' ? KINDS[x[c[0]]] : c[2] === 'cashkind' ? (x[c[0]] === 'NH' ? 'Ngân hàng' : 'Tiền mặt') : c[2] === 'bl' ? (S.meta.lines.find(l => l.id === x[c[0]])?.name || '') : c[2] === 'wh' ? (S.meta.whs.find(l => l.id === x[c[0]])?.name || '') : c[2] === 'num' || c[2] === 'ro' ? fmtQ(x[c[0]]) : c[2] === 'akind' ? AKINDS[x[c[0]]] || '' : c[2] === 'method' ? (x.kind === 'TS' ? METHODS[x[c[0]]] || '' : '') : c[2] === 'co' ? (S.meta.cos.find(l => l.id === x[c[0]])?.code || '') : c[2] === 'date' ? dvn(x[c[0]]) : esc(x[c[0]]);
   const input = (c, x) => c[2] === 'bool' ? `<input type="checkbox" id="e_${c[0]}" ${x[c[0]] ? 'checked' : ''}>` : c[2] === 'kind' ? `<select id="e_${c[0]}">${opts(Object.entries(KINDS).map(([k, n]) => ({ k, n })), 'k', 'n', x[c[0]] || 'HH')}</select>`
-    : c[2] === 'cashkind' ? `<select id="e_${c[0]}"><option value="TM">Tiền mặt</option><option value="NH" ${x[c[0]] === 'NH' ? 'selected' : ''}>Ngân hàng</option></select>` : c[2] === 'bl' ? `<select id="e_${c[0]}">${opts(S.meta.lines, 'id', 'name', x[c[0]], '—')}</select>` : c[2] === 'wh' ? `<select id="e_${c[0]}">${opts(S.meta.whs, 'id', 'name', x[c[0]], '—')}</select>` : `<input id="e_${c[0]}" value="${esc(c[2] === 'num' ? (x[c[0]] ?? '') : x[c[0]])}">`;
+    : c[2] === 'cashkind' ? `<select id="e_${c[0]}"><option value="TM">Tiền mặt</option><option value="NH" ${x[c[0]] === 'NH' ? 'selected' : ''}>Ngân hàng</option></select>` : c[2] === 'bl' ? `<select id="e_${c[0]}">${opts(S.meta.lines, 'id', 'name', x[c[0]], '—')}</select>` : c[2] === 'wh' ? `<select id="e_${c[0]}">${opts(S.meta.whs, 'id', 'name', x[c[0]], '—')}</select>`
+    : c[2] === 'akind' ? `<select id="e_${c[0]}">${opts(Object.entries(AKINDS).map(([k, n]) => ({ k, n })), 'k', 'n', x[c[0]] || 'TS')}</select>`
+    : c[2] === 'method' ? `<select id="e_${c[0]}">${opts(Object.entries(METHODS).map(([k, n]) => ({ k, n })), 'k', 'n', x[c[0]] || 'M')}</select>`
+    : c[2] === 'co' ? `<select id="e_${c[0]}">${opts(S.meta.cos, 'id', o => `${o.code} – ${o.name}`, x[c[0]], '—')}</select>`
+    : c[2] === 'acc' ? `<input id="e_${c[0]}" list="dlacc2" value="${esc(x[c[0]] || '')}" placeholder="mặc định"><datalist id="dlacc2">${leafAccounts().map(a => `<option value="${a.code}">${esc(a.name)}</option>`).join('')}</datalist>`
+    : c[2] === 'date' ? `<input type="date" id="e_${c[0]}" value="${esc(x[c[0]] || '')}">`
+    : c[2] === 'ro' ? `<input id="e_${c[0]}" value="${fmtQ(x[c[0]] || 0)}" disabled>`
+    : `<input id="e_${c[0]}" value="${esc(c[2] === 'num' ? (x[c[0]] ?? '') : x[c[0]])}">`;
   page('/cat/' + t, `<h1>${cfg.title}</h1>${cfg.note ? `<p class="mut">${cfg.note}</p>` : ''}
     <div class="card" id="edit" style="display:none"></div>
     <div class="toolbar">${canWrite() ? '<button class="pri" id="add">+ Thêm mới</button>' : ''}<div><input id="flt" placeholder="Lọc nhanh..."></div></div>
@@ -299,13 +328,13 @@ on(/^\/cat\/(\w+)$/, async (t) => {
       <div class="row" style="margin-top:10px;gap:8px">${canWrite() ? `<button class="pri" id="sv">Lưu</button>${x.id ? '<button class="danger" id="dl">Xóa</button>' : ''}` : ''}<button id="cc">Đóng</button></div>`;
     $('#cc').onclick = () => el.style.display = 'none';
     if ($('#sv')) $('#sv').onclick = async () => {
-      const b = {}; for (const c of cfg.cols) { const e = $('#e_' + c[0]); b[c[0]] = c[2] === 'bool' ? e.checked : c[2] === 'num' ? (e.value === '' ? null : +e.value.replace(',', '.')) : e.value; }
+      const b = {}; for (const c of cfg.cols.filter(c => c[2] !== 'ro')) { const e = $('#e_' + c[0]); b[c[0]] = c[2] === 'bool' ? e.checked : c[2] === 'num' ? (e.value === '' ? null : +e.value.replace(',', '.')) : e.value; }
       try { x.id ? await api('PUT', C(`/${t}/${x.id}`), b) : await api('POST', C('/' + t), b); toast('Đã lưu'); await loadMeta(); route(); } catch (e) { toast(e.message, true); }
     };
     if ($('#dl')) $('#dl').onclick = async () => { if (!confirm('Xóa?')) return; try { await api('DELETE', C(`/${t}/${x.id}`)); await loadMeta(); route(); } catch (e) { toast(e.message, true); } };
     el.scrollIntoView();
   };
-  if ($('#add')) $('#add').onclick = () => edit(t === 'partners' ? { is_customer: 1 } : t === 'items' ? { vat_rate: 10 } : {});
+  if ($('#add')) $('#add').onclick = () => edit(t === 'partners' ? { is_customer: 1 } : t === 'items' ? { vat_rate: 10 } : t === 'assets' ? { kind: 'TS', method: 'M' } : {});
   $$('#tbl tr[data-id]').forEach(tr => tr.onclick = () => edit(list.find(x => x.id == tr.dataset.id)));
   $('#flt').oninput = e => { const s = e.target.value.toLowerCase(); $$('#tbl tr[data-id]').forEach(tr => tr.style.display = tr.textContent.toLowerCase().includes(s) ? '' : 'none'); };
 });
@@ -473,6 +502,12 @@ function renderReport(key, d, prev) {
   }
   if (key === 'NKC') {
     return `<table><tr><th>Số hiệu</th><th>Ngày</th><th>Diễn giải</th><th>TK Nợ</th><th>TK Có</th><th>Số tiền</th><th>Đối tượng Nợ</th><th>Đối tượng Có</th><th>Kho Nợ</th><th>Kho Có</th><th>Đối tượng THCP</th></tr>${d.map(x => tr([esc(x.so), [dvn(x.ngay), 'c'], esc(x.dien_giai), [x.no, 'c'], [x.co, 'c'], N(x.so_tien), esc(x.dt_no), esc(x.dt_co), esc(x.kho_no), esc(x.kho_co), esc(x.thcp)])).join('')}${tr([['Cộng phát sinh', '', 5], N(d.reduce((s, x) => s + x.so_tien, 0)), ['', '', 5]], 'b')}</table>`;
+  }
+  if (key === 'TSCD' || key === 'PBCP') {
+    const ts = key === 'TSCD';
+    return `<table><tr><th>Mã</th><th>Tên</th><th>Ngày bắt đầu</th><th>Số tháng</th><th>TK</th><th>TK chi phí</th><th>${ts ? 'Nguyên giá' : 'Giá trị'}</th><th>Mức trích tháng</th><th>Lũy kế đầu kỳ</th><th>${ts ? 'Khấu hao / hao mòn' : 'Phân bổ'} trong kỳ</th><th>Lũy kế cuối kỳ</th><th>Giá trị còn lại</th></tr>
+      ${d.rows.map(x => tr([esc(x.code), esc(x.name) + (x.stop_date ? ` <span class="tag">thôi trích ${dvn(x.stop_date)}</span>` : ''), [dvn(x.start_date), 'c'], [x.months, 'c'], [x.asset_account, 'c'], [x.exp_account, 'c'], N(x.cost), N(x.monthly), N(x.open), N(x.period), N(x.close), N(x.remain)])).join('')}
+      ${tr([['Tổng cộng', '', 6], N(d.tot.cost), ['', ''], N(d.tot.open), N(d.tot.period), N(d.tot.close), N(d.tot.remain)], 'b')}</table>`;
   }
   if (key === 'THCN') {
     const H = '<tr><th rowspan="2">Mã</th><th rowspan="2">Đối tượng</th><th colspan="2">Số dư đầu kỳ</th><th colspan="2">Số phát sinh</th><th colspan="2">Số dư cuối kỳ</th></tr><tr><th>Nợ</th><th>Có</th><th>Nợ</th><th>Có</th><th>Nợ</th><th>Có</th></tr>';

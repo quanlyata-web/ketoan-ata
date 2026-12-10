@@ -733,6 +733,8 @@ function laiLoTHCP(c, from, to) {
   return { rows, tot };
 }
 const TH_BOOKS = [
+  { key: 'TSCD', name: 'Sổ tài sản cố định – Bảng tính khấu hao (hao mòn) TSCĐ', required: false, optional: true, nocode: true },
+  { key: 'PBCP', name: 'Bảng phân bổ chi phí trả trước, công cụ dụng cụ (TK 242)', required: false, optional: true, nocode: true },
   { key: 'THCN', name: 'Bảng tổng hợp công nợ (131, 136, 138, 141, 331, 334, 338...)', required: false, optional: true, nocode: true },
   { key: 'THTK', name: 'Bảng tổng hợp nhập – xuất – tồn kho (151–157)', required: false, optional: true, nocode: true },
   { key: 'LLTHCP', name: 'Báo cáo lãi lỗ theo đối tượng THCP', required: false, optional: true, nocode: true },
@@ -797,6 +799,7 @@ function run(companyId, key, q) {
     B01_DNSN: () => B01_DNSN(c, to), B02_DNSN: () => B02_DNSN(c, from, to),
     NKC: () => nhatKyChung(c, from, to), SOCAI: () => soCai(c, q.account || '111', from, to), CDTK: () => bangCanDoiTK(c, from, to),
     B01_DNN: () => B01_DNN(c, to), B02_DNN: () => B02_DNN(c, from, to),
+    TSCD: () => require('./assets').report(companyId, 'TS', from, to), PBCP: () => require('./assets').report(companyId, 'PB', from, to),
     THCN: () => tongHopCongNo(c, from, to, q.acc), THTK: () => tongHopTonKho(c, from, to, q.wh_id), LLTHCP: () => laiLoTHCP(c, from, to),
     B01_BCTC: () => B01_BCTC(c, to), B02_BCTC: () => B02_BCTC(c, from, to), BCQT: () => BCQT(c, from, to),
     B01_DN: () => B01_DN(c, to, c.company.regime), B02_DN: () => B02_DN(c, from, to, c.company.regime),

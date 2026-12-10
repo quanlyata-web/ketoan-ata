@@ -240,6 +240,27 @@ co.get('/vouchers/:id', wrap(req => {
 }));
 co.post('/vouchers', wrap(req => ({ id: P.saveVoucher(req.company, req.user.id, req.body) })));
 co.put('/vouchers/:id', wrap(req => ({ id: P.saveVoucher(req.company, req.user.id, { ...req.body, _edit: true }, +req.params.id) })));
+// ---------- TSCĐ, chi phí chờ phân bổ, khấu hao ----------
+const AS = require('./src/assets');
+const AF = ['code', 'name', 'kind', 'asset_account', 'dep_account', 'exp_account', 'cost', 'start_date', 'months', 'accum_open', 'cost_object_id', 'method', 'stop_date', 'note'];
+co.get('/assets', wrap(req => db.prepare('SELECT a.*, (SELECT COALESCE(SUM(amount),0) FROM dep_entries e WHERE e.asset_id=a.id) posted FROM assets a WHERE company_id=? ORDER BY kind DESC, code').all(cid(req))));
+co.post('/assets', wrap(req => {
+  const o = AS.defaults(req.company, Object.fromEntries(AF.map(f => [f, req.body[f] === '' ? null : req.body[f] ?? null])));
+  const r = db.prepare(`INSERT INTO assets (company_id, ${AF.join(',')}) VALUES (?, ${AF.map(() => '?').join(',')})`).run(cid(req), ...AF.map(f => o[f]));
+  return { id: Number(r.lastInsertRowid) };
+}));
+co.put('/assets/:id', wrap(req => {
+  const o = AS.defaults(req.company, Object.fromEntries(AF.map(f => [f, req.body[f] === '' ? null : req.body[f] ?? null])));
+  db.prepare(`UPDATE assets SET ${AF.map(f => f + '=?').join(',')} WHERE id=? AND company_id=?`).run(...AF.map(f => o[f]), +req.params.id, cid(req));
+  return { ok: true };
+}));
+co.delete('/assets/:id', wrap(req => {
+  if (db.prepare('SELECT 1 FROM dep_entries WHERE asset_id=? AND company_id=? LIMIT 1').get(+req.params.id, cid(req))) throw new Error('Đã trích khấu hao / phân bổ, không xóa được. Nhập "Ngày thôi trích" nếu đã thanh lý hoặc ngừng sử dụng.');
+  db.prepare('DELETE FROM assets WHERE id=? AND company_id=?').run(+req.params.id, cid(req)); return { ok: true };
+}));
+co.get('/depreciation', wrap(req => AS.preview(req.company, req.query.period)));
+co.post('/depreciation', wrap(req => AS.run(req.company, req.user.id, req.body.period)));
+
 co.delete('/vouchers/:id', wrap(req => {
   const v = db.prepare('SELECT * FROM vouchers WHERE id=? AND company_id=?').get(+req.params.id, cid(req));
   if (!v) throw new Error('Không tìm thấy chứng từ');

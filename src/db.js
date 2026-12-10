@@ -101,6 +101,19 @@ CREATE TABLE IF NOT EXISTS cost_objects (
   id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
   code TEXT NOT NULL, name TEXT NOT NULL, kind TEXT, UNIQUE (company_id, code)
 );`);
+db.exec(`CREATE TABLE IF NOT EXISTS assets (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  code TEXT NOT NULL, name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'TS',            -- TS: tài sản cố định | PB: chi phí chờ phân bổ, CCDC (TK 242)
+  asset_account TEXT, dep_account TEXT, exp_account TEXT,
+  cost REAL NOT NULL DEFAULT 0, start_date TEXT, months INTEGER, accum_open REAL DEFAULT 0,
+  cost_object_id INTEGER, method TEXT DEFAULT 'M', -- M: theo tháng | Y: hao mòn theo năm (HCSN)
+  stop_date TEXT, note TEXT, UNIQUE (company_id, code)
+);
+CREATE TABLE IF NOT EXISTS dep_entries (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
+  period TEXT NOT NULL, amount REAL NOT NULL, voucher_id INTEGER REFERENCES vouchers(id) ON DELETE CASCADE
+);`);
 function addCol(table, col, type) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
 }
@@ -121,10 +134,13 @@ const CA = side => `(SELECT MIN(ca.id) FROM cash_accounts ca WHERE ca.company_id
 db.exec(`UPDATE journal SET debit_cash_id = ${CA('debit')} WHERE debit_cash_id IS NULL AND debit GLOB '11[12]*';
 UPDATE journal SET credit_cash_id = ${CA('credit')} WHERE credit_cash_id IS NULL AND credit GLOB '11[12]*';`);
 
+let txDepth = 0;
 function tx(fn) {
-  db.exec('BEGIN');
+  if (txDepth > 0) { txDepth++; try { return fn(); } finally { txDepth--; } }
+  db.exec('BEGIN'); txDepth = 1;
   try { const r = fn(); db.exec('COMMIT'); return r; }
   catch (e) { db.exec('ROLLBACK'); throw e; }
+  finally { txDepth = 0; }
 }
 
 module.exports = { db, tx };
