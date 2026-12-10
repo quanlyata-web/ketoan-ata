@@ -34,8 +34,8 @@ function shell(active, content) {
     <div class="brand">Kế toán ATA<small>Phần mềm kế toán đa chế độ</small></div>
     ${m ? `${L('/', 'Tổng quan')}
     <div class="grp">Chứng từ</div>
-    ${L('/hachtoan', 'Hạch toán chứng từ')}${L('/vouchers/THU', 'Phiếu thu')}${L('/vouchers/CHI', 'Phiếu chi')}
-    ${L('/vouchers/CHUYEN', 'Chuyển tiền nội bộ')}${L('/vouchers/NK', 'Nhập kho')}${L('/vouchers/XK', 'Xuất kho')}
+    ${L('/hachtoan/BR', 'Hóa đơn BR')}${L('/hachtoan/MV', 'Hóa đơn MV')}${L('/hachtoan/KHAC', 'Nghiệp vụ khác')}${L('/hachtoan/KC', 'Kết chuyển KQKD')}
+
     <div class="grp">Danh mục</div>
     ${L('/cat/partners', 'Khách hàng, NCC')}${L('/cat/items', 'Hàng hóa, dịch vụ')}${L('/cat/cash_accounts', 'Quỹ tiền, ngân hàng')}${L('/cat/business_lines', 'Ngành nghề, tỷ lệ thuế')}
     ${tt58 ? '' : L('/accounts', 'Hệ thống tài khoản')}${L('/openings', 'Số dư đầu kỳ')}
@@ -92,7 +92,7 @@ on(/^\/$/, async () => {
   page('/', `<h1>${esc(m.company.name)}</h1>
     <div class="toolbar">${periodPicker()}<button id="ref">Xem</button></div>
     <div class="kpi">${K('Doanh thu', d.doanh_thu)}${K('Chi phí', d.chi_phi)}${K('Lợi nhuận trước thuế', d.loi_nhuan)}${K('Tiền mặt + ngân hàng', d.tien)}${K('Phải thu khách hàng', d.phai_thu)}${K('Phải trả nhà cung cấp', d.phai_tra)}${K('Hàng tồn kho', d.ton_kho)}</div>
-    <h2>Lập chứng từ nhanh</h2><div class="row" style="gap:8px">${canWrite() ? Object.entries(m.types).map(([k, n]) => `<a class="btn" href="#/voucher/new/${k}">+ ${n}</a>`).join('') : '<span class="mut">Tài khoản chỉ có quyền xem</span>'}</div>
+    <h2>Lập chứng từ nhanh</h2><div class="row" style="gap:8px">${canWrite() ? Object.entries(m.types).filter(([k]) => ['BAN', 'MUA', 'KHAC'].includes(k)).map(([k, n]) => `<a class="btn" href="#/voucher/new/${k}">+ ${n}</a>`).join('') : '<span class="mut">Tài khoản chỉ có quyền xem</span>'}</div>
     <h2>Sổ kế toán theo chế độ ${esc(m.company.regime)}</h2>
     <div class="card"><table><tr><th>Mẫu sổ / báo cáo</th><th style="width:140px">Tình trạng</th></tr>
     ${m.books.map(b => `<tr class="click" data-k="${b.key}"><td>${esc(b.name)}</td><td class="c">${b.required ? '<span class="tag req">Bắt buộc</span>' : '<span class="tag">Tự chọn</span>'}</td></tr>`).join('')}</table></div>`);
@@ -120,12 +120,12 @@ const backOf = T => ({ BAN: '#/hachtoan/BR', MUA: '#/hachtoan/MV', KHAC: '#/hach
 on(/^\/hachtoan\/?(\w*)$/, async (tab) => {
   if (needCompany()) return;
   tab = HT_TABS.some(t => t[0] === tab) ? tab : 'BR';
-  if (tab !== 'KC') return voucherList(HT_TABS.find(t => t[0] === tab)[2], '/hachtoan', htTabs(tab));
+  if (tab !== 'KC') return voucherList(HT_TABS.find(t => t[0] === tab)[2], '/hachtoan/' + tab, htTabs(tab));
   const tt58 = isTT58();
   const key = tt58 ? 'B02_DNSN' : 'B02_DNN';
   const r = await api('GET', C(`/reports/${key}?from=${Q.from}&to=${Q.to}`));
   const kcs = await api('GET', C(`/vouchers?type=KHAC&from=${Q.from}&to=${Q.to}&q=${encodeURIComponent('Kết chuyển')}`));
-  page('/hachtoan', `${htTabs('KC')}<div class="toolbar">${periodPicker()}<button id="ref">Xem</button></div>
+  page('/hachtoan/KC', `${htTabs('KC')}<div class="toolbar">${periodPicker()}<button id="ref">Xem</button></div>
     <div class="card"><h2 style="margin-top:0">Kết quả kinh doanh ${tt58 ? 'tạm tính ' : ''}từ ${dvn(Q.from)} đến ${dvn(Q.to)}</h2>
     <table><tr><th>STT</th><th>Chỉ tiêu</th><th>Mã số</th><th>Số tiền</th></tr>${r.data.lines.map(l => tr([[esc(l.stt), 'c'], esc(l.name), [l.code, 'c'], [fmt0(l.value), 'n']], ['20', '60', '03'].includes(l.code) ? 'b' : '')).join('')}</table></div>
     ${tt58 ? `<div class="card"><p>Doanh nghiệp áp dụng <b>TT 58/2026/TT-BTC</b> không dùng tài khoản kế toán, nên không cần bút toán kết chuyển. Phần mềm tự xác định kết quả kinh doanh và lên Sổ S2b-DNSN, B02-DNSN theo kỳ đã chọn.</p><a class="btn" href="#/report/B02_DNSN">Mở B02-DNSN</a></div>`
@@ -231,7 +231,7 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
     $('#addl').onclick = () => { lines.push({ vat_rate: lines[lines.length - 1]?.vat_rate }); draw(); };
   };
   const totals = () => { if ($('#tot')) $('#tot').textContent = fmt0(lines.reduce((s, l) => s + (+l.amount || 0), 0)); if ($('#totv')) $('#totv').textContent = fmt0(lines.reduce((s, l) => s + (+l.vat_amount || 0), 0)); };
-  page(['BAN', 'MUA', 'KHAC'].includes(T) ? '/hachtoan' : '/vouchers/' + T, `${['BAN', 'MUA', 'KHAC'].includes(T) ? htTabs({ BAN: 'BR', MUA: 'MV', KHAC: 'KHAC' }[T]) : ''}<h${['BAN', 'MUA', 'KHAC'].includes(T) ? 2 : 1}>${esc(m.types[T])} ${v.id ? '– ' + esc(v.number) : '(mới)'}</h${['BAN', 'MUA', 'KHAC'].includes(T) ? 2 : 1}>
+  page(['BAN', 'MUA', 'KHAC'].includes(T) ? '/hachtoan/' + { BAN: 'BR', MUA: 'MV', KHAC: 'KHAC' }[T] : '/vouchers/' + T, `${['BAN', 'MUA', 'KHAC'].includes(T) ? htTabs({ BAN: 'BR', MUA: 'MV', KHAC: 'KHAC' }[T]) : ''}<h${['BAN', 'MUA', 'KHAC'].includes(T) ? 2 : 1}>${esc(m.types[T])} ${v.id ? '– ' + esc(v.number) : '(mới)'}</h${['BAN', 'MUA', 'KHAC'].includes(T) ? 2 : 1}>
     <div class="card">${header}</div><div class="card" id="lines"></div>
     ${v.entries?.length && !tt58 ? `<div class="card"><h2 style="margin-top:0">Bút toán</h2><table><tr><th>TK Nợ</th><th>TK Có</th><th>Số tiền</th><th>Diễn giải</th></tr>${v.entries.map(e => `<tr><td class="c">${e.debit}</td><td class="c">${e.credit}</td><td class="n">${fmt(e.amount)}</td><td>${esc(e.description)}${e.src === 'cost' ? ' <span class="tag">tự tính</span>' : ''}</td></tr>`).join('')}</table></div>` : ''}
     <div class="row noprint" style="gap:8px">${canWrite() ? `<button class="pri" id="save">Lưu chứng từ</button>${v.id ? '<button class="danger" id="del">Xóa</button>' : ''}<button id="savenew">Lưu và thêm mới</button>` : ''}<a class="btn" href="${backOf(T)}">Quay lại</a></div>`);
