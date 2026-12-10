@@ -231,7 +231,7 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
     $('#addl').onclick = () => { lines.push({ vat_rate: lines[lines.length - 1]?.vat_rate }); draw(); };
   };
   const totals = () => { if ($('#tot')) $('#tot').textContent = fmt0(lines.reduce((s, l) => s + (+l.amount || 0), 0)); if ($('#totv')) $('#totv').textContent = fmt0(lines.reduce((s, l) => s + (+l.vat_amount || 0), 0)); };
-  page(['BAN', 'MUA', 'KHAC'].includes(T) ? '/hachtoan' : '/vouchers/' + T, `<h1>${esc(m.types[T])} ${v.id ? '– ' + esc(v.number) : '(mới)'}</h1>
+  page(['BAN', 'MUA', 'KHAC'].includes(T) ? '/hachtoan' : '/vouchers/' + T, `${['BAN', 'MUA', 'KHAC'].includes(T) ? htTabs({ BAN: 'BR', MUA: 'MV', KHAC: 'KHAC' }[T]) : ''}<h${['BAN', 'MUA', 'KHAC'].includes(T) ? 2 : 1}>${esc(m.types[T])} ${v.id ? '– ' + esc(v.number) : '(mới)'}</h${['BAN', 'MUA', 'KHAC'].includes(T) ? 2 : 1}>
     <div class="card">${header}</div><div class="card" id="lines"></div>
     ${v.entries?.length && !tt58 ? `<div class="card"><h2 style="margin-top:0">Bút toán</h2><table><tr><th>TK Nợ</th><th>TK Có</th><th>Số tiền</th><th>Diễn giải</th></tr>${v.entries.map(e => `<tr><td class="c">${e.debit}</td><td class="c">${e.credit}</td><td class="n">${fmt(e.amount)}</td><td>${esc(e.description)}${e.src === 'cost' ? ' <span class="tag">tự tính</span>' : ''}</td></tr>`).join('')}</table></div>` : ''}
     <div class="row noprint" style="gap:8px">${canWrite() ? `<button class="pri" id="save">Lưu chứng từ</button>${v.id ? '<button class="danger" id="del">Xóa</button>' : ''}<button id="savenew">Lưu và thêm mới</button>` : ''}<a class="btn" href="${backOf(T)}">Quay lại</a></div>`);
