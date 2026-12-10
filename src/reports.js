@@ -68,11 +68,12 @@ function pnl(c, from, to) {
   let rev = 0, other = 0, giamtru = 0; const cp = Object.fromEntries(Object.keys(CP_GROUPS).map(k => [k, 0]));
   for (const r of rows) {
     if (r.credit.startsWith('511')) rev += r.amount;
-    if (r.debit.startsWith('511')) giamtru += r.amount;
+    if (sw(r.debit, ['511', '521'])) giamtru += r.amount;
+    if (r.credit.startsWith('521')) giamtru -= r.amount;
     if (sw(r.credit, ['515', '711'])) other += r.amount;
     if (sw(r.debit, ['515', '711'])) other -= r.amount;
-    if (sw(r.debit, ['632', '635', '642', '811'])) cp[r.cp_group && cp[r.cp_group] !== undefined ? r.cp_group : (r.debit === '632' ? 'a' : 'e')] += r.amount;
-    if (sw(r.credit, ['632', '635', '642', '811'])) cp[r.cp_group && cp[r.cp_group] !== undefined ? r.cp_group : (r.credit === '632' ? 'a' : 'e')] -= r.amount;
+    if (sw(r.debit, ['632', '635', '641', '642', '811'])) cp[r.cp_group && cp[r.cp_group] !== undefined ? r.cp_group : (r.debit === '632' ? 'a' : 'e')] += r.amount;
+    if (sw(r.credit, ['632', '635', '641', '642', '811'])) cp[r.cp_group && cp[r.cp_group] !== undefined ? r.cp_group : (r.credit === '632' ? 'a' : 'e')] -= r.amount;
   }
   const vat = vatDirect(c, from, to);
   const totalCp = Object.values(cp).reduce((a, b) => a + b, 0);
@@ -197,6 +198,7 @@ function soTHCP(c, from, to) {
     let run = 0; const rows = [];
     for (const r of c.period(from, to)) {
       if (r.cost_object_id !== id) continue;
+      if (r.debit.startsWith('154') && /^62[1-7]/.test(r.credit)) continue; // kết chuyển 62x -> 154: không tính trùng
       const d = /^(15|6|8)/.test(r.debit) ? r.amount : 0, k = /^(15|6|8)/.test(r.credit) && !/^(15|6|8)/.test(r.debit) ? r.amount : 0;
       run += d - k;
       rows.push({ ...c.ref(r), dien_giai: r.description, no: r.debit, co: r.credit, phat_sinh: d, giam: k, luy_ke: run });
@@ -371,6 +373,176 @@ function B02_DNN(c, from, to) {
   return { lines: S.map(([stt, name, code]) => ({ stt, name, code, value: r0(L[code]) })) };
 }
 
+// ===== TT99/2025 và TT200/2014 – BCTC doanh nghiệp (B01-DN, B02-DN) =====
+// Phần mềm chưa theo dõi kỳ hạn công nợ: phải thu, phải trả, chi phí chờ phân bổ được trình bày ở phần ngắn hạn.
+function B01_DN(c, to, ver) {
+  const t99 = ver === 'TT99';
+  const pr = c.balByPartner(['131'], to), pp = c.balByPartner(['331'], to);
+  const pos = o => Object.values(o).filter(x => x > 0).reduce((a, b) => a + b, 0), neg = o => -Object.values(o).filter(x => x < 0).reduce((a, b) => a + b, 0);
+  const B = p => c.bal(p, to), Dpos = p => Math.max(0, B(p)), Cpos = p => Math.max(0, -B(p));
+  const leaves = pfx => c.accounts.filter(a => a.code.startsWith(pfx) && !c.accounts.some(x => x.parent === a.code)).map(a => B([a.code]));
+  const sumPos = arr => arr.filter(x => x > 0).reduce((a, b) => a + b, 0), sumNeg = arr => -arr.filter(x => x < 0).reduce((a, b) => a + b, 0);
+  const tax = leaves('333'), oth = ['1388', '3388', '334'].map(a => B([a]));
+  const L = {}, S = (...k) => k.reduce((s, x) => s + (L[x] || 0), 0);
+  const wip62 = B(['621', '622', '623', '627']); // chi phí sản xuất chưa kết chuyển sang 154: trình bày trong hàng tồn kho
+  // --- Tài sản ngắn hạn
+  L['111'] = B(['111', '112', '113']); L['112'] = 0; L['110'] = S('111', '112');
+  L['121'] = B(['121']); L['122'] = B(['2291']); L['123'] = B(t99 ? ['128'] : ['1281', '1282', '1288']);
+  if (t99) { L['124'] = 0; L['125'] = 0; L['126'] = 0; L['120'] = S('121', '122', '123', '124', '125', '126'); } else L['120'] = S('121', '122', '123');
+  const otherRecv = B(['141', '244']) + (t99 ? 0 : B(['1385'])) + sumPos(oth);
+  if (t99) {
+    L['131'] = pos(pr); L['132'] = pos(pp); L['133'] = B(['1362', '1363', '1368']); L['134'] = Dpos(['337']); L['135'] = otherRecv; L['136'] = B(['2293']); L['137'] = B(['1381']);
+    L['130'] = S('131', '132', '133', '134', '135', '136', '137');
+    L['141'] = B(['151', '152', '153', '154', '155', '156', '157', '158']) + wip62; L['142'] = B(['2294']); L['140'] = S('141', '142');
+    L['151'] = 0; L['152'] = 0; L['153'] = 0; L['150'] = 0; // tài sản sinh học: trình bày ở dài hạn
+    L['161'] = B(['242']); L['162'] = B(['133']); L['163'] = sumPos(tax) + B(['1383']); L['164'] = Dpos(['171']); L['165'] = B(['2288']);
+    L['160'] = S('161', '162', '163', '164', '165');
+    L['100'] = S('110', '120', '130', '140', '150', '160');
+  } else {
+    L['131'] = pos(pr); L['132'] = pos(pp); L['133'] = B(['1362', '1363', '1368']); L['134'] = Dpos(['337']); L['135'] = B(['1283']); L['136'] = otherRecv; L['137'] = B(['2293']); L['139'] = B(['1381']);
+    L['130'] = S('131', '132', '133', '134', '135', '136', '137', '139');
+    L['141'] = B(['151', '152', '153', '154', '155', '156', '157', '158']) + wip62; L['149'] = B(['2294']); L['140'] = S('141', '149');
+    L['151'] = B(['242']); L['152'] = B(['133']); L['153'] = sumPos(tax); L['154'] = Dpos(['171']); L['155'] = B(['2288']);
+    L['150'] = S('151', '152', '153', '154', '155');
+    L['100'] = S('110', '120', '130', '140', '150');
+  }
+  // --- Tài sản dài hạn
+  L['211'] = 0; L['212'] = 0; L['213'] = B(['1361']); L['214'] = 0; L['215'] = 0; L['216'] = 0; if (!t99) L['219'] = 0;
+  L['210'] = S('211', '212', '213', '214', '215', '216', '219');
+  L['222'] = B(['211']); L['223'] = B(['2141']); L['221'] = S('222', '223');
+  L['225'] = B(['212']); L['226'] = B(['2142']); L['224'] = S('225', '226');
+  L['228'] = B(['213']); L['229'] = B(['2143']); L['227'] = S('228', '229'); L['220'] = S('221', '224', '227');
+  if (t99) {
+    L['232'] = B(['21511']); L['234'] = B(['215121']); L['235'] = B(['215122']); L['233'] = S('234', '235'); L['231'] = S('232', '233');
+    L['236'] = B(['2152']); L['237'] = B(['2153']); L['238'] = B(['2295']); L['230'] = S('231', '236', '237', '238');
+    L['241'] = B(['217']); L['242'] = B(['2147']); L['240'] = S('241', '242');
+    L['251'] = 0; L['252'] = B(['241']); L['250'] = S('251', '252');
+    L['261'] = B(['221']); L['262'] = B(['222']); L['263'] = B(['2281']); L['264'] = B(['2292']); L['265'] = 0; L['266'] = 0; L['260'] = S('261', '262', '263', '264', '265', '266');
+    L['271'] = 0; L['272'] = B(['243']); L['273'] = 0; L['274'] = 0; L['270'] = S('271', '272', '273', '274');
+    L['200'] = S('210', '220', '230', '240', '250', '260', '270'); L['280'] = S('100', '200');
+  } else {
+    L['231'] = B(['217']); L['232'] = B(['2147']); L['230'] = S('231', '232');
+    L['241'] = 0; L['242'] = B(['241']); L['240'] = S('241', '242');
+    L['251'] = B(['221']); L['252'] = B(['222']); L['253'] = B(['2281']); L['254'] = B(['2292']); L['255'] = 0; L['250'] = S('251', '252', '253', '254', '255');
+    L['261'] = 0; L['262'] = B(['243']); L['263'] = 0; L['268'] = 0; L['260'] = S('261', '262', '263', '268');
+    L['200'] = S('210', '220', '230', '240', '250', '260'); L['270'] = S('100', '200');
+  }
+  // --- Nợ phải trả (ngắn hạn)
+  const otherPay = Cpos(['3381', '3382', '3383', '3384', '3385', '3386']) + sumNeg(oth.slice(0, 2)) + Cpos(['344']);
+  const fin = -B(['341']) - B(t99 ? ['343'] : ['3431']);
+  if (t99) {
+    L['311'] = neg(pp); L['312'] = neg(pr); L['313'] = -B(['332']); L['314'] = sumNeg(tax); L['315'] = Cpos(['334']) ; L['316'] = -B(['335']); L['317'] = -B(['3362', '3363', '3368']);
+    L['318'] = Cpos(['337']); L['319'] = -B(['3387']); L['320'] = otherPay; L['321'] = fin; L['322'] = -B(['352']); L['323'] = -B(['353']); L['324'] = -B(['357']); L['325'] = Cpos(['171']);
+    L['310'] = S('311', '312', '313', '314', '315', '316', '317', '318', '319', '320', '321', '322', '323', '324', '325');
+    for (const k of ['331', '332', '333', '334', '336', '337', '338', '339', '340', '341', '342', '343', '344']) L[k] = 0;
+    L['335'] = -B(['3361']); L['340'] = 0; L['341'] = 0; L['342'] = -B(['347']); L['344'] = -B(['356']);
+    L['330'] = S('331', '332', '333', '334', '335', '336', '337', '338', '339', '340', '341', '342', '343', '344');
+  } else {
+    L['311'] = neg(pp); L['312'] = neg(pr); L['313'] = sumNeg(tax); L['314'] = Cpos(['334']); L['315'] = -B(['335']); L['316'] = -B(['3362', '3363', '3368']); L['317'] = Cpos(['337']);
+    L['318'] = -B(['3387']); L['319'] = otherPay; L['320'] = fin; L['321'] = -B(['352']); L['322'] = -B(['353']); L['323'] = -B(['357']); L['324'] = Cpos(['171']);
+    L['310'] = S('311', '312', '313', '314', '315', '316', '317', '318', '319', '320', '321', '322', '323', '324');
+    for (const k of ['331', '332', '333', '335', '336', '337', '338', '339', '340', '342']) L[k] = 0;
+    L['334'] = -B(['3361']); L['339'] = -B(['3432']); L['341'] = -B(['347']); L['343'] = -B(['356']);
+    L['330'] = S('331', '332', '333', '334', '335', '336', '337', '338', '339', '340', '341', '342', '343');
+  }
+  L['300'] = S('310', '330');
+  // --- Vốn chủ sở hữu (lãi/lỗ chưa kết chuyển của kỳ được cộng vào LNST chưa phân phối năm nay)
+  const unclosed = -B(['5', '6', '7', '8', '9']) + wip62;
+  const lnA = -B(['4211']), lnB = -B(['4212']) + unclosed;
+  L['411'] = -B(['4111']); L['411a'] = t99 ? -B(['41111']) : 0; L['411b'] = t99 ? -B(['41112']) : 0;
+  L['412'] = -B(['4112']); L['413'] = -B(['4113']); L['414'] = -B(['4118']); L['415'] = -B(['419']); L['416'] = -B(['412']); L['417'] = -B(['413']);
+  if (t99) {
+    L['418'] = -B(['414']); L['419'] = -B(['418']); L['420a'] = lnA; L['420b'] = lnB; L['420'] = lnA + lnB;
+    L['400'] = S('411', '412', '413', '414', '415', '416', '417', '418', '419', '420'); L['440'] = S('300', '400');
+  } else {
+    L['418'] = -B(['414']); L['419'] = -B(['417']); L['420'] = -B(['418']); L['421a'] = lnA; L['421b'] = lnB; L['421'] = lnA + lnB; L['422'] = -B(['441']);
+    L['410'] = S('411', '412', '413', '414', '415', '416', '417', '418', '419', '420', '421', '422');
+    L['431'] = -B(['461']) - B(['161']); L['432'] = -B(['466']); L['430'] = S('431', '432');
+    L['400'] = S('410', '430'); L['440'] = S('300', '400');
+  }
+  const totA = t99 ? L['280'] : L['270'];
+  const rows = t99 ? B01_TT99_ROWS : B01_TT200_ROWS;
+  return { lines: rows.map(([stt, name, code]) => ({ stt, name, code, value: code ? r0(L[code]) : null })), balanced: Math.abs(totA - L['440']) < 1, diff: r0(totA - L['440']) };
+}
+const B01_TT99_ROWS = [
+  ['', 'TÀI SẢN', ''], ['A', 'TÀI SẢN NGẮN HẠN', '100'],
+  ['I', 'Tiền và các khoản tương đương tiền', '110'], ['1', 'Tiền', '111'], ['2', 'Các khoản tương đương tiền', '112'],
+  ['II', 'Đầu tư tài chính ngắn hạn', '120'], ['1', 'Chứng khoán kinh doanh', '121'], ['2', 'Dự phòng giảm giá chứng khoán kinh doanh (*)', '122'], ['3', 'Đầu tư nắm giữ đến ngày đáo hạn ngắn hạn', '123'], ['4', 'Dự phòng đầu tư nắm giữ đến ngày đáo hạn ngắn hạn (*)', '124'], ['5', 'Đầu tư ngắn hạn khác', '125'], ['6', 'Dự phòng tổn thất đầu tư ngắn hạn khác (*)', '126'],
+  ['III', 'Các khoản phải thu ngắn hạn', '130'], ['1', 'Phải thu ngắn hạn của khách hàng', '131'], ['2', 'Trả trước cho người bán ngắn hạn', '132'], ['3', 'Phải thu nội bộ ngắn hạn', '133'], ['4', 'Phải thu theo tiến độ kế hoạch hợp đồng xây dựng', '134'], ['5', 'Phải thu ngắn hạn khác', '135'], ['6', 'Dự phòng phải thu ngắn hạn khó đòi (*)', '136'], ['7', 'Tài sản thiếu chờ xử lý', '137'],
+  ['IV', 'Hàng tồn kho', '140'], ['1', 'Hàng tồn kho', '141'], ['2', 'Dự phòng giảm giá hàng tồn kho (*)', '142'],
+  ['V', 'Tài sản sinh học ngắn hạn', '150'], ['1', 'Súc vật nuôi lấy sản phẩm một lần ngắn hạn', '151'], ['2', 'Cây trồng theo mùa vụ hoặc lấy sản phẩm một lần ngắn hạn', '152'], ['3', 'Dự phòng tổn thất tài sản sinh học ngắn hạn (*)', '153'],
+  ['VI', 'Tài sản ngắn hạn khác', '160'], ['1', 'Chi phí chờ phân bổ ngắn hạn', '161'], ['2', 'Thuế GTGT được khấu trừ', '162'], ['3', 'Thuế và các khoản khác phải thu Nhà nước', '163'], ['4', 'Giao dịch mua bán lại trái phiếu Chính phủ', '164'], ['5', 'Tài sản ngắn hạn khác', '165'],
+  ['B', 'TÀI SẢN DÀI HẠN', '200'],
+  ['I', 'Các khoản phải thu dài hạn', '210'], ['1', 'Phải thu dài hạn của khách hàng', '211'], ['2', 'Trả trước cho người bán dài hạn', '212'], ['3', 'Vốn kinh doanh ở đơn vị trực thuộc', '213'], ['4', 'Phải thu nội bộ dài hạn', '214'], ['5', 'Phải thu dài hạn khác', '215'], ['6', 'Dự phòng phải thu dài hạn khó đòi (*)', '216'],
+  ['II', 'Tài sản cố định', '220'], ['1', 'Tài sản cố định hữu hình', '221'], ['', '- Nguyên giá', '222'], ['', '- Giá trị hao mòn lũy kế (*)', '223'], ['2', 'Tài sản cố định thuê tài chính', '224'], ['', '- Nguyên giá', '225'], ['', '- Giá trị hao mòn lũy kế (*)', '226'], ['3', 'Tài sản cố định vô hình', '227'], ['', '- Nguyên giá', '228'], ['', '- Giá trị hao mòn lũy kế (*)', '229'],
+  ['III', 'Tài sản sinh học dài hạn', '230'], ['1', 'Súc vật nuôi cho sản phẩm định kỳ dài hạn', '231'], ['a', 'Súc vật nuôi chưa đến giai đoạn trưởng thành', '232'], ['b', 'Súc vật nuôi đã đến giai đoạn trưởng thành', '233'], ['', '- Nguyên giá', '234'], ['', '- Giá trị khấu hao lũy kế (*)', '235'], ['2', 'Súc vật nuôi lấy sản phẩm một lần dài hạn', '236'], ['3', 'Cây trồng theo mùa vụ hoặc lấy sản phẩm một lần dài hạn', '237'], ['4', 'Dự phòng tổn thất tài sản sinh học dài hạn (*)', '238'],
+  ['IV', 'Bất động sản đầu tư', '240'], ['', '- Nguyên giá', '241'], ['', '- Giá trị hao mòn lũy kế (*)', '242'],
+  ['V', 'Tài sản dở dang dài hạn', '250'], ['1', 'Chi phí sản xuất, kinh doanh dở dang dài hạn', '251'], ['2', 'Chi phí xây dựng cơ bản dở dang', '252'],
+  ['VI', 'Đầu tư tài chính dài hạn', '260'], ['1', 'Đầu tư vào công ty con', '261'], ['2', 'Đầu tư vào công ty liên doanh, liên kết', '262'], ['3', 'Đầu tư góp vốn vào đơn vị khác', '263'], ['4', 'Dự phòng tổn thất đầu tư vào đơn vị khác dài hạn (*)', '264'], ['5', 'Đầu tư nắm giữ đến ngày đáo hạn dài hạn', '265'], ['6', 'Dự phòng đầu tư nắm giữ đến ngày đáo hạn dài hạn (*)', '266'],
+  ['VII', 'Tài sản dài hạn khác', '270'], ['1', 'Chi phí chờ phân bổ dài hạn', '271'], ['2', 'Tài sản thuế thu nhập hoãn lại', '272'], ['3', 'Thiết bị, vật tư, phụ tùng thay thế dài hạn', '273'], ['4', 'Tài sản dài hạn khác', '274'],
+  ['', 'TỔNG CỘNG TÀI SẢN (280 = 100 + 200)', '280'],
+  ['', 'NGUỒN VỐN', ''], ['C', 'NỢ PHẢI TRẢ', '300'],
+  ['I', 'Nợ ngắn hạn', '310'], ['1', 'Phải trả người bán ngắn hạn', '311'], ['2', 'Người mua trả tiền trước ngắn hạn', '312'], ['3', 'Phải trả cổ tức, lợi nhuận', '313'], ['4', 'Thuế và các khoản phải nộp Nhà nước', '314'], ['5', 'Phải trả người lao động', '315'], ['6', 'Chi phí phải trả ngắn hạn', '316'], ['7', 'Phải trả nội bộ ngắn hạn', '317'], ['8', 'Phải trả theo tiến độ kế hoạch hợp đồng xây dựng', '318'], ['9', 'Doanh thu chờ phân bổ ngắn hạn', '319'], ['10', 'Phải trả ngắn hạn khác', '320'], ['11', 'Vay và nợ thuê tài chính ngắn hạn', '321'], ['12', 'Dự phòng phải trả ngắn hạn', '322'], ['13', 'Quỹ khen thưởng, phúc lợi', '323'], ['14', 'Quỹ bình ổn giá', '324'], ['15', 'Giao dịch mua bán lại trái phiếu Chính phủ', '325'],
+  ['II', 'Nợ dài hạn', '330'], ['1', 'Phải trả người bán dài hạn', '331'], ['2', 'Người mua trả tiền trước dài hạn', '332'], ['3', 'Thuế và các khoản phải nộp Nhà nước dài hạn', '333'], ['4', 'Chi phí phải trả dài hạn', '334'], ['5', 'Phải trả nội bộ về vốn kinh doanh', '335'], ['6', 'Phải trả nội bộ dài hạn', '336'], ['7', 'Doanh thu chờ phân bổ dài hạn', '337'], ['8', 'Phải trả dài hạn khác', '338'], ['9', 'Vay và nợ thuê tài chính dài hạn', '339'], ['10', 'Trái phiếu chuyển đổi', '340'], ['11', 'Cổ phiếu ưu đãi', '341'], ['12', 'Thuế thu nhập hoãn lại phải trả', '342'], ['13', 'Dự phòng phải trả dài hạn', '343'], ['14', 'Quỹ phát triển khoa học và công nghệ', '344'],
+  ['D', 'VỐN CHỦ SỞ HỮU', '400'], ['1', 'Vốn góp của chủ sở hữu', '411'], ['', '- Cổ phiếu phổ thông có quyền biểu quyết', '411a'], ['', '- Cổ phiếu ưu đãi', '411b'], ['2', 'Thặng dư vốn', '412'], ['3', 'Quyền chọn chuyển đổi trái phiếu', '413'], ['4', 'Vốn khác của chủ sở hữu', '414'], ['5', 'Cổ phiếu mua lại của chính mình (*)', '415'], ['6', 'Chênh lệch đánh giá lại tài sản', '416'], ['7', 'Chênh lệch tỷ giá hối đoái', '417'], ['8', 'Quỹ đầu tư phát triển', '418'], ['9', 'Quỹ khác thuộc vốn chủ sở hữu', '419'], ['10', 'Lợi nhuận sau thuế chưa phân phối', '420'], ['', '- LNST chưa phân phối lũy kế đến cuối kỳ trước', '420a'], ['', '- LNST chưa phân phối kỳ này', '420b'],
+  ['', 'TỔNG CỘNG NGUỒN VỐN (440 = 300 + 400)', '440'],
+];
+const B01_TT200_ROWS = [
+  ['', 'TÀI SẢN', ''], ['A', 'TÀI SẢN NGẮN HẠN', '100'],
+  ['I', 'Tiền và các khoản tương đương tiền', '110'], ['1', 'Tiền', '111'], ['2', 'Các khoản tương đương tiền', '112'],
+  ['II', 'Đầu tư tài chính ngắn hạn', '120'], ['1', 'Chứng khoán kinh doanh', '121'], ['2', 'Dự phòng giảm giá chứng khoán kinh doanh (*)', '122'], ['3', 'Đầu tư nắm giữ đến ngày đáo hạn', '123'],
+  ['III', 'Các khoản phải thu ngắn hạn', '130'], ['1', 'Phải thu ngắn hạn của khách hàng', '131'], ['2', 'Trả trước cho người bán ngắn hạn', '132'], ['3', 'Phải thu nội bộ ngắn hạn', '133'], ['4', 'Phải thu theo tiến độ kế hoạch hợp đồng xây dựng', '134'], ['5', 'Phải thu về cho vay ngắn hạn', '135'], ['6', 'Phải thu ngắn hạn khác', '136'], ['7', 'Dự phòng phải thu ngắn hạn khó đòi (*)', '137'], ['8', 'Tài sản thiếu chờ xử lý', '139'],
+  ['IV', 'Hàng tồn kho', '140'], ['1', 'Hàng tồn kho', '141'], ['2', 'Dự phòng giảm giá hàng tồn kho (*)', '149'],
+  ['V', 'Tài sản ngắn hạn khác', '150'], ['1', 'Chi phí trả trước ngắn hạn', '151'], ['2', 'Thuế GTGT được khấu trừ', '152'], ['3', 'Thuế và các khoản khác phải thu Nhà nước', '153'], ['4', 'Giao dịch mua bán lại trái phiếu Chính phủ', '154'], ['5', 'Tài sản ngắn hạn khác', '155'],
+  ['B', 'TÀI SẢN DÀI HẠN', '200'],
+  ['I', 'Các khoản phải thu dài hạn', '210'], ['1', 'Phải thu dài hạn của khách hàng', '211'], ['2', 'Trả trước cho người bán dài hạn', '212'], ['3', 'Vốn kinh doanh ở đơn vị trực thuộc', '213'], ['4', 'Phải thu nội bộ dài hạn', '214'], ['5', 'Phải thu về cho vay dài hạn', '215'], ['6', 'Phải thu dài hạn khác', '216'], ['7', 'Dự phòng phải thu dài hạn khó đòi (*)', '219'],
+  ['II', 'Tài sản cố định', '220'], ['1', 'Tài sản cố định hữu hình', '221'], ['', '- Nguyên giá', '222'], ['', '- Giá trị hao mòn lũy kế (*)', '223'], ['2', 'Tài sản cố định thuê tài chính', '224'], ['', '- Nguyên giá', '225'], ['', '- Giá trị hao mòn lũy kế (*)', '226'], ['3', 'Tài sản cố định vô hình', '227'], ['', '- Nguyên giá', '228'], ['', '- Giá trị hao mòn lũy kế (*)', '229'],
+  ['III', 'Bất động sản đầu tư', '230'], ['', '- Nguyên giá', '231'], ['', '- Giá trị hao mòn lũy kế (*)', '232'],
+  ['IV', 'Tài sản dở dang dài hạn', '240'], ['1', 'Chi phí sản xuất, kinh doanh dở dang dài hạn', '241'], ['2', 'Chi phí xây dựng cơ bản dở dang', '242'],
+  ['V', 'Đầu tư tài chính dài hạn', '250'], ['1', 'Đầu tư vào công ty con', '251'], ['2', 'Đầu tư vào công ty liên doanh, liên kết', '252'], ['3', 'Đầu tư góp vốn vào đơn vị khác', '253'], ['4', 'Dự phòng đầu tư tài chính dài hạn (*)', '254'], ['5', 'Đầu tư nắm giữ đến ngày đáo hạn', '255'],
+  ['VI', 'Tài sản dài hạn khác', '260'], ['1', 'Chi phí trả trước dài hạn', '261'], ['2', 'Tài sản thuế thu nhập hoãn lại', '262'], ['3', 'Thiết bị, vật tư, phụ tùng thay thế dài hạn', '263'], ['4', 'Tài sản dài hạn khác', '268'],
+  ['', 'TỔNG CỘNG TÀI SẢN (270 = 100 + 200)', '270'],
+  ['', 'NGUỒN VỐN', ''], ['C', 'NỢ PHẢI TRẢ', '300'],
+  ['I', 'Nợ ngắn hạn', '310'], ['1', 'Phải trả người bán ngắn hạn', '311'], ['2', 'Người mua trả tiền trước ngắn hạn', '312'], ['3', 'Thuế và các khoản phải nộp Nhà nước', '313'], ['4', 'Phải trả người lao động', '314'], ['5', 'Chi phí phải trả ngắn hạn', '315'], ['6', 'Phải trả nội bộ ngắn hạn', '316'], ['7', 'Phải trả theo tiến độ kế hoạch hợp đồng xây dựng', '317'], ['8', 'Doanh thu chưa thực hiện ngắn hạn', '318'], ['9', 'Phải trả ngắn hạn khác', '319'], ['10', 'Vay và nợ thuê tài chính ngắn hạn', '320'], ['11', 'Dự phòng phải trả ngắn hạn', '321'], ['12', 'Quỹ khen thưởng, phúc lợi', '322'], ['13', 'Quỹ bình ổn giá', '323'], ['14', 'Giao dịch mua bán lại trái phiếu Chính phủ', '324'],
+  ['II', 'Nợ dài hạn', '330'], ['1', 'Phải trả người bán dài hạn', '331'], ['2', 'Người mua trả tiền trước dài hạn', '332'], ['3', 'Chi phí phải trả dài hạn', '333'], ['4', 'Phải trả nội bộ về vốn kinh doanh', '334'], ['5', 'Phải trả nội bộ dài hạn', '335'], ['6', 'Doanh thu chưa thực hiện dài hạn', '336'], ['7', 'Phải trả dài hạn khác', '337'], ['8', 'Vay và nợ thuê tài chính dài hạn', '338'], ['9', 'Trái phiếu chuyển đổi', '339'], ['10', 'Cổ phiếu ưu đãi', '340'], ['11', 'Thuế thu nhập hoãn lại phải trả', '341'], ['12', 'Dự phòng phải trả dài hạn', '342'], ['13', 'Quỹ phát triển khoa học và công nghệ', '343'],
+  ['D', 'VỐN CHỦ SỞ HỮU', '400'], ['I', 'Vốn chủ sở hữu', '410'], ['1', 'Vốn góp của chủ sở hữu', '411'], ['2', 'Thặng dư vốn cổ phần', '412'], ['3', 'Quyền chọn chuyển đổi trái phiếu', '413'], ['4', 'Vốn khác của chủ sở hữu', '414'], ['5', 'Cổ phiếu quỹ (*)', '415'], ['6', 'Chênh lệch đánh giá lại tài sản', '416'], ['7', 'Chênh lệch tỷ giá hối đoái', '417'], ['8', 'Quỹ đầu tư phát triển', '418'], ['9', 'Quỹ hỗ trợ sắp xếp doanh nghiệp', '419'], ['10', 'Quỹ khác thuộc vốn chủ sở hữu', '420'], ['11', 'Lợi nhuận sau thuế chưa phân phối', '421'], ['', '- LNST chưa phân phối lũy kế đến cuối kỳ trước', '421a'], ['', '- LNST chưa phân phối kỳ này', '421b'], ['12', 'Nguồn vốn đầu tư XDCB', '422'],
+  ['II', 'Nguồn kinh phí và quỹ khác', '430'], ['1', 'Nguồn kinh phí', '431'], ['2', 'Nguồn kinh phí đã hình thành TSCĐ', '432'],
+  ['', 'TỔNG CỘNG NGUỒN VỐN (440 = 300 + 400)', '440'],
+];
+function B02_DN(c, from, to, ver) {
+  const t99 = ver === 'TT99';
+  const rows = c.period(from, to).filter(r => !is911(r));
+  const sum = (dr, cr) => rows.reduce((s, r) => s + (dr && sw(r.debit, dr) ? r.amount : 0) - (cr && sw(r.credit, cr) ? r.amount : 0), 0);
+  const lai = rows.filter(r => r.debit.startsWith('635') && r.cp_group === 'đ').reduce((s, r) => s + r.amount, 0);
+  const L = {};
+  L['01'] = -sum(null, ['511']); L['02'] = sum(['511', '521'], ['521']); L['10'] = L['01'] - L['02'];
+  L['11'] = sum(['632'], ['632']); L['20'] = L['10'] - L['11'];
+  if (t99) {
+    L['21'] = 0; L['22'] = -sum(['515'], ['515']); L['23'] = sum(['635'], ['635']); L['24'] = lai;
+    L['25'] = sum(['641'], ['641']); L['26'] = sum(['642'], ['642']); L['30'] = L['20'] + L['21'] + L['22'] - (L['23'] + L['25'] + L['26']);
+  } else {
+    L['21'] = -sum(['515'], ['515']); L['22'] = sum(['635'], ['635']); L['23'] = lai;
+    L['25'] = sum(['641'], ['641']); L['26'] = sum(['642'], ['642']); L['30'] = L['20'] + (L['21'] - L['22']) - (L['25'] + L['26']);
+  }
+  L['31'] = -sum(['711'], ['711']); L['32'] = sum(['811'], ['811']); L['40'] = L['31'] - L['32'];
+  L['50'] = L['30'] + L['40']; L['51'] = sum(['8211'], ['8211']); L['52'] = sum(['8212'], ['8212']);
+  if (!c.accounts.some(a => a.parent === '821')) L['51'] = sum(['821'], ['821']);
+  L['60'] = L['50'] - L['51'] - L['52'];
+  const S = t99 ? [
+    ['1', 'Doanh thu bán hàng và cung cấp dịch vụ', '01'], ['2', 'Các khoản giảm trừ doanh thu', '02'], ['3', 'Doanh thu thuần về bán hàng và cung cấp dịch vụ (10 = 01 - 02)', '10'], ['4', 'Giá vốn hàng bán', '11'],
+    ['5', 'Lợi nhuận gộp về bán hàng và cung cấp dịch vụ (20 = 10 - 11)', '20'], ['6', 'Lãi/lỗ từ hoạt động bán, thanh lý bất động sản đầu tư', '21'], ['7', 'Doanh thu hoạt động tài chính', '22'], ['8', 'Chi phí tài chính', '23'], ['', '- Trong đó: Chi phí đi vay', '24'],
+    ['9', 'Chi phí bán hàng', '25'], ['10', 'Chi phí quản lý doanh nghiệp', '26'], ['11', 'Lợi nhuận thuần từ hoạt động kinh doanh (30 = 20 + 21 + 22 - (23 + 25 + 26))', '30'],
+    ['12', 'Thu nhập khác', '31'], ['13', 'Chi phí khác', '32'], ['14', 'Lợi nhuận khác (40 = 31 - 32)', '40'], ['15', 'Tổng lợi nhuận kế toán trước thuế (50 = 30 + 40)', '50'],
+    ['16', 'Chi phí thuế TNDN hiện hành', '51'], ['17', 'Chi phí thuế TNDN hoãn lại', '52'], ['18', 'Lợi nhuận sau thuế thu nhập doanh nghiệp (60 = 50 - 51 - 52)', '60']]
+  : [
+    ['1', 'Doanh thu bán hàng và cung cấp dịch vụ', '01'], ['2', 'Các khoản giảm trừ doanh thu', '02'], ['3', 'Doanh thu thuần về bán hàng và cung cấp dịch vụ (10 = 01 - 02)', '10'], ['4', 'Giá vốn hàng bán', '11'],
+    ['5', 'Lợi nhuận gộp về bán hàng và cung cấp dịch vụ (20 = 10 - 11)', '20'], ['6', 'Doanh thu hoạt động tài chính', '21'], ['7', 'Chi phí tài chính', '22'], ['', '- Trong đó: Chi phí lãi vay', '23'],
+    ['8', 'Chi phí bán hàng', '25'], ['9', 'Chi phí quản lý doanh nghiệp', '26'], ['10', 'Lợi nhuận thuần từ hoạt động kinh doanh (30 = 20 + (21 - 22) - (25 + 26))', '30'],
+    ['11', 'Thu nhập khác', '31'], ['12', 'Chi phí khác', '32'], ['13', 'Lợi nhuận khác (40 = 31 - 32)', '40'], ['14', 'Tổng lợi nhuận kế toán trước thuế (50 = 30 + 40)', '50'],
+    ['15', 'Chi phí thuế TNDN hiện hành', '51'], ['16', 'Chi phí thuế TNDN hoãn lại', '52'], ['17', 'Lợi nhuận sau thuế thu nhập doanh nghiệp (60 = 50 - 51 - 52)', '60']];
+  return { lines: S.map(([stt, name, code]) => ({ stt, name, code, value: r0(L[code]) })) };
+}
+
 // Danh mục sổ theo chế độ và nhóm
 const TT58_BOOKS = {
   1: ['S1'], 2: ['S2a', 'S2b', 'S2c', 'S2d'], 3: ['S3a', 'S3b'], 4: ['S2b', 'S2c', 'S2d', 'S3b'],
@@ -390,6 +562,15 @@ function bookList(company) {
     books.push({ key: 'B02_DNSN', name: 'B02-DNSN Báo cáo kết quả hoạt động kinh doanh', required: fin, optional: !fin });
     return books;
   }
+  if (['TT99', 'TT200'].includes(company.regime)) return [
+    { key: 'NKC', name: 'S03a-DN Sổ Nhật ký chung', required: true }, { key: 'SOCAI', name: 'S03b-DN Sổ Cái', required: true },
+    { key: 'TIEN', name: 'S07-DN Sổ quỹ tiền mặt / S08-DN Sổ tiền gửi ngân hàng', required: true }, { key: 'KHO', name: 'S10-DN Sổ chi tiết vật liệu, dụng cụ, sản phẩm, hàng hóa', required: true },
+    { key: 'CONGNO', name: 'S31-DN Sổ chi tiết thanh toán với người mua, người bán', required: true },
+    { key: 'THCP', name: 'S36-DN Sổ chi phí sản xuất, kinh doanh (theo đối tượng THCP)', required: false },
+    { key: 'CDTK', name: 'Bảng cân đối tài khoản', required: true },
+    { key: 'B01_DN', name: company.regime === 'TT99' ? 'B01-DN Báo cáo tình hình tài chính' : 'B01-DN Bảng cân đối kế toán', required: true },
+    { key: 'B02_DN', name: 'B02-DN Báo cáo kết quả hoạt động kinh doanh', required: true },
+  ];
   return [
     { key: 'NKC', name: 'S03a-DNN Sổ Nhật ký chung', required: true }, { key: 'SOCAI', name: 'S03b-DNN Sổ Cái', required: true },
     { key: 'TIEN', name: 'Sổ quỹ tiền mặt / Sổ tiền gửi ngân hàng', required: true }, { key: 'KHO', name: 'Sổ chi tiết vật liệu, dụng cụ, sản phẩm, hàng hóa', required: true },
@@ -410,6 +591,7 @@ function run(companyId, key, q) {
     B01_DNSN: () => B01_DNSN(c, to), B02_DNSN: () => B02_DNSN(c, from, to),
     NKC: () => nhatKyChung(c, from, to), SOCAI: () => soCai(c, q.account || '111', from, to), CDTK: () => bangCanDoiTK(c, from, to),
     B01_DNN: () => B01_DNN(c, to), B02_DNN: () => B02_DNN(c, from, to),
+    B01_DN: () => B01_DN(c, to, c.company.regime), B02_DN: () => B02_DN(c, from, to, c.company.regime),
   };
   if (!map[key]) throw new Error('Không có mẫu sổ này');
   return { key, from, to, company: c.company, data: map[key]() };

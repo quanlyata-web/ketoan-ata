@@ -4,7 +4,7 @@ const cookieParser = require('cookie-parser');
 const crypto = require('crypto');
 const path = require('path');
 const { db, tx } = require('./src/db');
-const { REGIMES, MAP, CP_GROUPS, DEFAULT_LINES } = require('./src/charts');
+const { REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES } = require('./src/charts');
 const P = require('./src/posting');
 const R = require('./src/reports');
 
@@ -109,7 +109,9 @@ function normCompany(b) {
     o.cit_method = [2, 4].includes(o.tt58_group) ? 'TN' : 'TL';
   } else { o.tt58_group = null; o.vat_method = o.vat_method || 'KT'; o.cit_method = 'TN'; }
   o.cit_rate = o.cit_rate === null || o.cit_rate === '' ? 15 : +o.cit_rate;
-  o.start_date = o.start_date || '2027-01-01';
+  o.start_date = o.start_date || (o.regime === 'TT200' ? '2025-01-01' : '2027-01-01');
+  const maxD = REGIMES[o.regime].max_date;
+  if (maxD && o.start_date > maxD) throw new Error(`${REGIMES[o.regime].name}. Ngày bắt đầu hạch toán không được sau ${maxD.split('-').reverse().join('/')}; từ năm 2026 chọn TT 99/2025/TT-BTC.`);
   return o;
 }
 app.post('/api/admin/companies', adminOnly, wrap(req => {
@@ -150,15 +152,17 @@ co.get('/meta', wrap(req => ({
   lines: db.prepare('SELECT * FROM business_lines WHERE company_id=? ORDER BY id').all(cid(req)),
   whs: db.prepare('SELECT * FROM warehouses WHERE company_id=? ORDER BY code').all(cid(req)),
   cos: db.prepare('SELECT * FROM cost_objects WHERE company_id=? ORDER BY code').all(cid(req)),
-  types: P.TYPE_NAMES, thu: P.THU_PURPOSES, chi: P.CHI_PURPOSES, cp_groups: CP_GROUPS, map: MAP, books: R.bookList(req.company),
+  types: P.TYPE_NAMES, thu: P.THU_PURPOSES, chi: P.CHI_PURPOSES, cp_groups: CP_GROUPS, map: mapFor(req.company.regime), books: R.bookList(req.company),
 })));
 
 co.put('/settings', managerOnly, wrap(req => {
   const o = normCompany({ ...req.company, ...req.body });
   if (o.regime !== req.company.regime) {
     const used = db.prepare('SELECT 1 FROM journal WHERE company_id=? LIMIT 1').get(cid(req));
-    if (used && !(['TT58', 'TT133'].includes(o.regime) && ['TT58', 'TT133'].includes(req.company.regime)))
-      throw new Error('DN đã có dữ liệu, không đổi chế độ kế toán được');
+    const ok = (['TT58', 'TT133'].includes(o.regime) && ['TT58', 'TT133'].includes(req.company.regime)) || (req.company.regime === 'TT200' && o.regime === 'TT99');
+    if (used && !ok) throw new Error('DN đã có dữ liệu, chỉ được chuyển giữa TT58 và TT133, hoặc từ TT200 sang TT99');
+    const ins = db.prepare('INSERT INTO accounts VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET name=excluded.name');
+    for (const [code, name, parent, nature] of REGIMES[o.regime].chart) ins.run(cid(req), code, name, parent, nature);
   }
   db.prepare(`UPDATE companies SET ${COMPANY_FIELDS.map(f => f + '=?').join(',')} WHERE id=?`).run(...COMPANY_FIELDS.map(f => o[f]), cid(req));
   return { ok: true };

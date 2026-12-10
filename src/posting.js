@@ -1,6 +1,6 @@
 'use strict';
 const { db, tx } = require('./db');
-const { MAP } = require('./charts');
+const { MAP, REGIMES, mapFor } = require('./charts');
 
 const STOCK_KINDS = ['HH', 'VL', 'DC', 'TP'];
 const PREFIX = { BAN: 'BH', MUA: 'MH', THU: 'PT', CHI: 'PC', CHUYEN: 'CT', NK: 'NK', XK: 'XK', KHAC: 'NV' };
@@ -26,7 +26,8 @@ function defaultCpGroup(account) {
   if (!account) return null;
   if (account === '632') return 'a';
   if (account === '635') return 'đ';
-  if (account.startsWith('642')) return 'd';
+  if (account.startsWith('642') || account.startsWith('641')) return 'd';
+  if (/^62[1-7]/.test(account)) return 'a';
   if (account === '811') return 'e';
   return null;
 }
@@ -47,6 +48,7 @@ function buildEntries(company, v, lines) {
   const cash = v.cash_account_id ? db.prepare('SELECT * FROM cash_accounts WHERE id=? AND company_id=?').get(v.cash_account_id, company.id) : null;
   const cash2 = v.cash_account2_id ? db.prepare('SELECT * FROM cash_accounts WHERE id=? AND company_id=?').get(v.cash_account2_id, company.id) : null;
   const out = [];
+  const M = mapFor(company.regime);
   const base = { date: v.date, partner_id: v.partner_id || null };
   const deduct = company.vat_method === 'KT';
   const E = (o) => out.push({ ...base, qty: 0, ...o, description: o.description || v.description || '' });
@@ -69,7 +71,7 @@ function buildEntries(company, v, lines) {
     for (const l of lines) {
       const it = l.item_id ? items.get(+l.item_id) : null;
       const stockedItem = it && STOCK_KINDS.includes(it.kind);
-      const dr = l.account || (stockedItem ? stockAccount(it.kind) : MAP.admin_exp);
+      const dr = l.account || (stockedItem ? stockAccount(it.kind) : M.admin_exp);
       const cr = l.account2 || counter;
       const stocked = stockedItem && isStockAcc(dr);
       const x = ext(l); if (!x.credit_partner_id && !cr.startsWith('11')) x.credit_partner_id = v.partner_id || null;
@@ -113,6 +115,13 @@ function buildEntries(company, v, lines) {
           kind: stockIn ? 'stock_in' : 'other', cp_group: l.cp_group || defaultCpGroup(l.account), description: l.description, ...ext(l) });
     }
   }
+  // Gán quỹ tiền / tài khoản ngân hàng cho bút toán ghi TK 111, 112 (để lên sổ quỹ, sổ tiền gửi)
+  const cashList = db.prepare('SELECT * FROM cash_accounts WHERE company_id=? ORDER BY id').all(company.id);
+  const findCash = code => (cash && code.startsWith(cash.account_code) ? cash : null) || cashList.find(x => code.startsWith(x.account_code)) || cashList.find(x => x.account_code.slice(0, 3) === code.slice(0, 3));
+  for (const e of out) {
+    if (/^11[12]/.test(e.debit) && !e.debit_cash_id) e.debit_cash_id = findCash(e.debit)?.id || null;
+    if (/^11[12]/.test(e.credit) && !e.credit_cash_id) e.credit_cash_id = findCash(e.credit)?.id || null;
+  }
   for (const e of out) e.amount = round(e.amount);
   return out.filter(e => e.amount !== 0 || e.qty);
 }
@@ -126,6 +135,8 @@ function saveVoucher(company, userId, input, id) {
   if (!input.date) throw new Error('Chưa nhập ngày chứng từ');
   if (company.start_date && input.date < company.start_date) throw new Error('Ngày chứng từ trước ngày bắt đầu hạch toán (' + company.start_date + ')');
   if (company.locked_until && input.date <= company.locked_until) throw new Error('Kỳ kế toán đã khóa sổ đến ngày ' + company.locked_until);
+  const maxDate = REGIMES[company.regime]?.max_date;
+  if (maxDate && input.date > maxDate) throw new Error(`${REGIMES[company.regime].name}: chỉ ghi sổ đến hết ngày ${maxDate.split('-').reverse().join('/')}. Từ năm 2026 chuyển sang TT 99/2025/TT-BTC.`);
   const lines = (input.lines || []).map(l => {
     const qty = +l.qty || 0, price = +l.price || 0;
     let amount = l.amount !== undefined && l.amount !== '' && l.amount !== null ? +l.amount : qty * price;
@@ -139,6 +150,10 @@ function saveVoucher(company, userId, input, id) {
   }).filter(l => l.amount || l.qty);
   if (!lines.length) throw new Error('Chứng từ chưa có dòng chi tiết');
   if (['XK', 'NK', 'BAN', 'MUA'].includes(type)) for (const l of lines) if (l.qty < 0) throw new Error('Số lượng không được âm');
+  if (company.regime !== 'TT58') {
+    const known = new Set(db.prepare('SELECT code FROM accounts WHERE company_id=?').all(company.id).map(a => a.code));
+    for (const l of lines) for (const a of [l.account, l.account2]) if (a && !known.has(a)) throw new Error(`Tài khoản ${a} không có trong hệ thống tài khoản ${company.regime} của DN`);
+  }
 
   return tx(() => {
     if (id) {
@@ -236,7 +251,16 @@ function closingEntries(company, userId, from, to) {
   if (off > 0) lines.push({ account: '33311', account2: '1331', amount: off, description: 'Khấu trừ thuế GTGT' });
   const accs = db.prepare("SELECT code FROM accounts WHERE company_id=? AND code GLOB '[5-8]*' AND code NOT IN (SELECT parent FROM accounts WHERE company_id=? AND parent IS NOT NULL)").all(company.id, company.id).map(a => a.code);
   let profit = 0;
-  for (const a of accs) {
+  // TT99/TT200: chi phí sản xuất 621, 622, 623, 627 kết chuyển sang TK 154 theo từng đối tượng THCP
+  for (const a of accs.filter(x => /^62[1-7]/.test(x))) {
+    const by = {};
+    for (const r of allRows) {
+      if (r.debit.startsWith(a)) by[r.cost_object_id || 0] = (by[r.cost_object_id || 0] || 0) + r.amount;
+      if (r.credit.startsWith(a)) by[r.cost_object_id || 0] = (by[r.cost_object_id || 0] || 0) - r.amount;
+    }
+    for (const [co, b] of Object.entries(by)) if (Math.round(b)) lines.push({ account: b > 0 ? MAP.wip : a, account2: b > 0 ? a : MAP.wip, amount: Math.abs(Math.round(b)), cost_object_id: +co || null, description: 'Kết chuyển chi phí sản xuất ' + a });
+  }
+  for (const a of accs.filter(x => !/^62[1-7]/.test(x))) {
     const b = balAll(a); if (!b) continue;
     if (b < 0) lines.push({ account: a, account2: '911', amount: -b, description: 'Kết chuyển ' + a });
     else lines.push({ account: '911', account2: a, amount: b, description: 'Kết chuyển ' + a });

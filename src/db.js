@@ -116,6 +116,10 @@ const W = "(SELECT MIN(id) FROM warehouses w WHERE w.company_id = journal.compan
 db.exec(`UPDATE journal SET debit_wh_id = ${W} WHERE debit_wh_id IS NULL AND item_id IS NOT NULL AND kind IN ('stock_in','open_stock');
 UPDATE voucher_lines SET credit_wh_id = (SELECT MIN(w.id) FROM warehouses w JOIN vouchers v ON v.company_id = w.company_id WHERE v.id = voucher_lines.voucher_id)
   WHERE credit_wh_id IS NULL AND item_id IS NOT NULL AND voucher_id IN (SELECT id FROM vouchers WHERE type IN ('BAN','XK'));`);
+// Bút toán ghi TK 111/112 nhưng chưa gắn quỹ tiền (nghiệp vụ khác): gắn quỹ đầu tiên cùng số hiệu TK
+const CA = side => `(SELECT MIN(ca.id) FROM cash_accounts ca WHERE ca.company_id = journal.company_id AND journal.${side} GLOB ca.account_code || '*')`;
+db.exec(`UPDATE journal SET debit_cash_id = ${CA('debit')} WHERE debit_cash_id IS NULL AND debit GLOB '11[12]*';
+UPDATE journal SET credit_cash_id = ${CA('credit')} WHERE credit_cash_id IS NULL AND credit GLOB '11[12]*';`);
 
 function tx(fn) {
   db.exec('BEGIN');
