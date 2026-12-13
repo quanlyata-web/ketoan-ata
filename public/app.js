@@ -570,9 +570,10 @@ on(/^\/settings$/, async () => {
   if ($('#sv')) $('#sv').onclick = async () => { try { await api('PUT', C('/settings'), readCompany()); toast('Đã lưu'); S.me = await api('GET', '/me'); await loadMeta(); route(); } catch (e) { toast(e.message, true); } };
   if ($('#lks')) $('#lks').onclick = async () => { try { await api('PUT', C('/lock'), { locked_until: $('#lk').value }); await loadMeta(); toast('Đã cập nhật khóa sổ'); route(); } catch (e) { toast(e.message, true); } };
   if ($('#kc')) $('#kc').onclick = async () => { if (!confirm('Tạo bút toán kết chuyển cho kỳ ' + dvn(Q.from) + ' – ' + dvn(Q.to) + '?')) return; try { const r = await api('POST', C('/closing'), Q); location.hash = '#/voucher/' + r.id; } catch (e) { toast(e.message, true); } };
-  if ($('#aud')) { const a = await api('GET', C('/audit')); $('#aud').innerHTML = `<table><tr><th>Thời gian</th><th>Người dùng</th><th>Thao tác</th><th>Nội dung</th></tr>${a.map(x => tr([esc(x.at), esc(x.username), esc(x.action), esc(x.detail)])).join('')}</table>`; }
+  if ($('#aud')) { const a = await api('GET', C('/audit')); $('#aud').innerHTML = `<table><tr><th>Thời gian</th><th>Người dùng</th><th>Thao tác</th><th>Nội dung</th><th>IP</th></tr>${a.map(x => tr([esc(localTime(x.at)), esc(x.username), esc(x.action), esc(x.detail), esc(x.ip || '')])).join('')}</table>`; }
 });
 
+const localTime = t => { if (!t) return ''; const d = new Date(String(t).replace(' ', 'T') + 'Z'); return isNaN(d) ? t : d.toLocaleString('vi-VN', { hour12: false }); };
 // ---------------- Quản trị ----------------
 on(/^\/admin$/, async () => {
   if (!S.me.user.is_admin) { location.hash = '#/'; return; }
@@ -582,7 +583,9 @@ on(/^\/admin$/, async () => {
     <h2>Người dùng và phân quyền</h2><div class="card"><div class="row"><div><label>Tên đăng nhập</label><input id="nu"></div><div><label>Họ tên</label><input id="nf"></div><div><label>Mật khẩu</label><input id="np" type="password"></div><div class="sm"><label>Quản trị hệ thống</label><input type="checkbox" id="na"></div><button class="pri" id="addu">Thêm người dùng</button></div></div>
     <div class="card"><table><tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Vai trò</th><th>Doanh nghiệp được phân quyền</th><th></th></tr>
     ${users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.full_name)}</td><td>${u.is_admin ? 'Quản trị' : 'Người dùng'}${u.active ? '' : ' <span class="tag warn">Đã khóa</span>'}</td><td>${u.is_admin ? '<span class="mut">Tất cả</span>' : u.memberships.map(m => `${esc(S.me.companies.find(c => c.id === m.company_id)?.name || m.company_id)} <span class="tag">${{ quanly: 'Quản lý', ketoan: 'Kế toán', xem: 'Chỉ xem' }[m.role]}</span>`).join('<br>')}</td><td><button data-u="${u.id}">Phân quyền</button></td></tr>`).join('')}</table></div>
-    <div class="card" id="perm" style="display:none"></div>`);
+    <div class="card" id="perm" style="display:none"></div>
+    <h2>Nhật ký đăng nhập và thao tác (500 dòng gần nhất)</h2><div class="card" id="aaud" style="max-height:420px;overflow:auto"></div>`);
+  api('GET', '/admin/audit').then(a => { $('#aaud').innerHTML = `<table><tr><th>Thời gian</th><th>Người dùng</th><th>Doanh nghiệp</th><th>Thao tác</th><th>Nội dung</th><th>IP</th></tr>${a.map(x => tr([esc(localTime(x.at)), esc(x.username || ''), esc(x.company || ''), x.action === 'Đăng nhập sai' ? '<span class="tag warn">Đăng nhập sai</span>' : esc(x.action), esc(x.detail), esc(x.ip || '')])).join('')}</table>`; }).catch(() => {});
   toggleRegime(); $('#c_regime').onchange = toggleRegime;
   $('#addc').onclick = async () => { try { const r = await api('POST', '/admin/companies', readCompany()); S.me = await api('GET', '/me'); S.cid = r.id; localStorage.setItem('cid', r.id); await loadMeta(); toast('Đã tạo doanh nghiệp'); location.hash = '#/settings'; } catch (e) { toast(e.message, true); } };
   $('#addu').onclick = async () => { try { await api('POST', '/admin/users', { username: $('#nu').value, full_name: $('#nf').value, password: $('#np').value, is_admin: $('#na').checked }); toast('Đã thêm người dùng'); route(); } catch (e) { toast(e.message, true); } };

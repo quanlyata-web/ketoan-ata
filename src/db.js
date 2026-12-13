@@ -121,6 +121,7 @@ for (const t of ['voucher_lines', 'journal']) for (const c of ['debit_partner_id
 addCol('items', 'wh_id', 'INTEGER');
 addCol('voucher_lines', 'months', 'INTEGER');
 addCol('users', 'must_change', 'INTEGER DEFAULT 0');
+addCol('audit_log', 'ip', 'TEXT');
 for (const c of ['voucher_id', 'line_no', 'line_id']) addCol('assets', c, 'INTEGER');
 // dữ liệu cũ: chép đối tượng chung sang vế phù hợp
 db.exec(`UPDATE journal SET debit_partner_id = partner_id WHERE partner_id IS NOT NULL AND debit_partner_id IS NULL AND credit_partner_id IS NULL AND (debit GLOB '13*' OR debit GLOB '14*' OR debit GLOB '33*' OR debit GLOB '34*');

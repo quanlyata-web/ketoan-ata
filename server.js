@@ -48,6 +48,9 @@ const adminOnly = (req, res, next) => req.user.is_admin ? next() : res.status(40
 // Chống dò mật khẩu: sai 5 lần trong 15 phút (theo IP + tên đăng nhập) thì khóa 15 phút; sai 30 lần/15 phút theo IP thì khóa IP
 const FAILS = new Map(), WIN = 15 * 60e3;
 const failCount = k => { const a = (FAILS.get(k) || []).filter(t => t > Date.now() - WIN); FAILS.set(k, a); return a.length; };
+const audit = (companyId, userId, action, detail, ip) => {
+  try { db.prepare('INSERT INTO audit_log (company_id, user_id, action, detail, ip) VALUES (?,?,?,?,?)').run(companyId ?? null, userId ?? null, action, String(detail ?? '').slice(0, 300), ip || null); } catch (e) { console.error('audit', e.message); }
+};
 const WEAK = ['admin123', '123456', '12345678', 'password', 'admin'];
 app.post('/api/login', wrap((req, res) => {
   const name = String(req.body.username || '').trim().toLowerCase(), ip = req.ip || '';
@@ -58,6 +61,7 @@ app.post('/api/login', wrap((req, res) => {
   if (!u || !verify(pw, u.password_hash)) {
     FAILS.get(k1).push(Date.now()); FAILS.get(k2).push(Date.now());
     console.warn(new Date().toISOString(), 'Đăng nhập sai:', name, ip);
+    audit(null, u?.id, 'Đăng nhập sai', name, ip);
     throw new Error('Sai tên đăng nhập hoặc mật khẩu');
   }
   FAILS.delete(k1);
@@ -65,12 +69,35 @@ app.post('/api/login', wrap((req, res) => {
   db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());
   const token = crypto.randomBytes(32).toString('hex');
   db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(token, u.id, Date.now() + 12 * 3600e3);
+  audit(null, u.id, 'Đăng nhập', u.username, ip);
   res.cookie('sid', token, { httpOnly: true, sameSite: 'lax', secure: !!req.secure, maxAge: 12 * 3600e3 });
   return { ok: true };
 }));
 app.post('/api/logout', (req, res) => { if (req.cookies.sid) db.prepare('DELETE FROM sessions WHERE token=?').run(req.cookies.sid); res.clearCookie('sid'); res.json({ ok: true }); });
 
 app.use('/api', auth);
+
+// Nhật ký thao tác: ghi mọi thao tác thêm/sửa/xóa thành công
+const ENT = { vouchers: 'chứng từ', partners: 'đối tượng', items: 'vật tư hàng hóa', cash_accounts: 'quỹ/ngân hàng', business_lines: 'ngành nghề', warehouses: 'kho', cost_objects: 'đối tượng THCP', accounts: 'tài khoản', assets: 'tài sản', depreciation: 'khấu hao, phân bổ', closing: 'kết chuyển', openings: 'số dư đầu kỳ', settings: 'thông tin doanh nghiệp', users: 'người dùng', companies: 'doanh nghiệp', password: 'mật khẩu', lock: 'khóa sổ' };
+const VERB = { POST: 'Thêm', PUT: 'Sửa', DELETE: 'Xóa' };
+app.use('/api', (req, res, next) => {
+  if (req.method === 'GET' || req.path === '/logout') return next();
+  res.on('finish', () => {
+    if (res.statusCode >= 400 || req._audited || !req.user) return;
+    const segs = req.originalUrl.split('?')[0].split('/').filter(Boolean); // api, c, 5, vouchers, 12
+    const cidv = segs[1] === 'c' ? +segs[2] : null;
+    const rest = segs[1] === 'c' ? segs.slice(3) : segs.slice(1);
+    const ent = rest.find(x => ENT[x]) || rest[0] || '';
+    const id = rest.find(x => /^\d+$/.test(x));
+    const b = req.body || {};
+    let verb = VERB[req.method] || req.method;
+    if (ent === 'depreciation' || ent === 'closing') verb = 'Chạy';
+    if (ent === 'password' || ent === 'openings' || ent === 'settings') verb = 'Cập nhật';
+    const detail = [b.type, b.number, b.code, b.name, b.username, b.date && 'ngày ' + b.date, b.period && 'kỳ ' + b.period, id && '#' + id].filter(Boolean).join(' ');
+    audit(cidv, req.user.id, `${verb} ${ENT[ent] || ent}`, detail, req.ip);
+  });
+  next();
+});
 
 app.get('/api/me', wrap(req => {
   const companies = req.user.is_admin
@@ -97,17 +124,24 @@ app.get('/api/admin/users', adminOnly, wrap(() => {
   const ms = db.prepare('SELECT * FROM memberships').all();
   return users.map(u => ({ ...u, memberships: ms.filter(m => m.user_id === u.id) }));
 }));
+app.get('/api/admin/audit', adminOnly, wrap(() => db.prepare('SELECT a.*, u.username, c.name company FROM audit_log a LEFT JOIN users u ON u.id=a.user_id LEFT JOIN companies c ON c.id=a.company_id ORDER BY a.id DESC LIMIT 500').all()));
 app.post('/api/admin/users', adminOnly, wrap(req => {
   const b = req.body;
   if (!b.username || !b.password) throw new Error('Nhập tên đăng nhập và mật khẩu');
-  const r = db.prepare('INSERT INTO users (username, password_hash, full_name, is_admin) VALUES (?,?,?,?)').run(b.username.trim(), hash(b.password), b.full_name || '', b.is_admin ? 1 : 0);
+  if (String(b.password).length < 8) throw new Error('Mật khẩu tạm tối thiểu 8 ký tự');
+  const r = db.prepare('INSERT INTO users (username, password_hash, full_name, is_admin, must_change) VALUES (?,?,?,?,1)').run(b.username.trim(), hash(b.password), b.full_name || '', b.is_admin ? 1 : 0);
   return { id: Number(r.lastInsertRowid) };
 }));
 app.put('/api/admin/users/:id', adminOnly, wrap(req => {
   const b = req.body, id = +req.params.id;
   tx(() => {
     db.prepare('UPDATE users SET full_name=?, is_admin=?, active=? WHERE id=?').run(b.full_name || '', b.is_admin ? 1 : 0, b.active === false ? 0 : 1, id);
-    if (b.password) db.prepare('UPDATE users SET password_hash=? WHERE id=?').run(hash(b.password), id);
+    if (b.password) {
+      if (String(b.password).length < 8) throw new Error('Mật khẩu tạm tối thiểu 8 ký tự');
+      // Quản trị đặt lại mật khẩu cho người khác: người đó phải tự đổi ở lần đăng nhập tới, đăng xuất mọi phiên cũ
+      db.prepare('UPDATE users SET password_hash=?, must_change=? WHERE id=?').run(hash(b.password), id === req.user.id ? 0 : 1, id);
+      if (id !== req.user.id) db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
+    }
     if (Array.isArray(b.memberships)) {
       db.prepare('DELETE FROM memberships WHERE user_id=?').run(id);
       for (const m of b.memberships) if (m.role) db.prepare('INSERT INTO memberships VALUES (?,?,?)').run(id, +m.company_id, m.role);
@@ -198,7 +232,7 @@ co.put('/settings', managerOnly, wrap(req => {
 }));
 co.put('/lock', managerOnly, wrap(req => {
   db.prepare('UPDATE companies SET locked_until=? WHERE id=?').run(req.body.locked_until || null, cid(req));
-  db.prepare('INSERT INTO audit_log (company_id, user_id, action, detail) VALUES (?,?,?,?)').run(cid(req), req.user.id, 'khoa_so', req.body.locked_until || 'mở khóa');
+  req._audited = 1; audit(cid(req), req.user.id, 'Khóa sổ', req.body.locked_until ? 'đến ' + req.body.locked_until : 'mở khóa', req.ip);
   return { ok: true };
 }));
 
@@ -300,7 +334,7 @@ co.delete('/vouchers/:id', wrap(req => {
   if (!v) throw new Error('Không tìm thấy chứng từ');
   if (req.company.locked_until && v.date <= req.company.locked_until) throw new Error('Chứng từ thuộc kỳ đã khóa sổ');
   tx(() => { AS.beforeVoucherDelete(cid(req), v.id); db.prepare('DELETE FROM vouchers WHERE id=?').run(v.id); });
-  db.prepare('INSERT INTO audit_log (company_id, user_id, action, detail) VALUES (?,?,?,?)').run(cid(req), req.user.id, 'xoa_chung_tu', `${v.type} ${v.number}`);
+  req._audited = 1; audit(cid(req), req.user.id, 'Xóa chứng từ', `${v.type} ${v.number} ngày ${v.date}`, req.ip);
   return { ok: true };
 }));
 
