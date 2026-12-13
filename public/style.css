@@ -91,6 +91,13 @@ tr.click:hover td { background: #f0fdfa; cursor: pointer; }
 .login .login-logo { display: block; width: 140px; margin: 0 auto 10px; }
 .login h1 { text-align:center; margin-bottom: 2px; }
 .login .login-sub { text-align: center; margin: 0 0 18px; }
+.login .login-alt { text-align: center; margin: 14px 0 0; font-size: 14px; }
+.login small { display: block; margin-top: 3px; font-size: 12px; }
+.reg-ok { background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; padding: 12px 14px; }
+.reg-ok p { margin: 6px 0 0; }
+.badge { display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 4px; border-radius: 9px; background: #f59e0b; color: #fff; font-size: 12px; text-align: center; line-height: 18px; }
+.co-pick { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; max-height: 220px; overflow: auto; }
+.co-pick label { display: flex; gap: 6px; align-items: center; font-size: 14px; }
 
 /* Điện thoại, máy tính bảng */
 .menubtn, .side-mask { display: none; }
