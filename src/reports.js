@@ -1,4 +1,5 @@
 'use strict';
+require('./aging'); // tạo cột hạn thanh toán
 const { db } = require('./db');
 const { CP_GROUPS } = require('./charts');
 const { recalcCosts } = require('./posting');
@@ -12,7 +13,7 @@ class Ctx {
   constructor(companyId) {
     recalcCosts(companyId);
     this.company = db.prepare('SELECT * FROM companies WHERE id=?').get(companyId);
-    this.rows = db.prepare(`SELECT j.*, v.number vnumber, v.type vtype, v.date vdate FROM journal j LEFT JOIN vouchers v ON v.id=j.voucher_id
+    this.rows = db.prepare(`SELECT j.*, v.number vnumber, v.type vtype, v.date vdate, v.due_date vdue FROM journal j LEFT JOIN vouchers v ON v.id=j.voucher_id
       WHERE j.company_id=? ORDER BY j.date, j.voucher_id, j.id`).all(companyId);
     this.accounts = db.prepare('SELECT * FROM accounts WHERE company_id=? ORDER BY code').all(companyId);
     this.accName = Object.fromEntries(this.accounts.map(a => [a.code, a.name]));
@@ -394,6 +395,7 @@ function B02_DNN(c, from, to) {
 // Phần mềm chưa theo dõi kỳ hạn công nợ: phải thu, phải trả, chi phí chờ phân bổ được trình bày ở phần ngắn hạn.
 function B01_DN(c, to, ver) {
   const t99 = ver === 'TT99';
+  const AG = require('./aging'), ltR = AG.longTerm(c, 'R', to), ltP = AG.longTerm(c, 'P', to); // nợ có hạn thanh toán còn trên 12 tháng: dài hạn
   const pr = c.balByPartner(['131'], to), pp = c.balByPartner(['331'], to);
   const pos = o => Object.values(o).filter(x => x > 0).reduce((a, b) => a + b, 0), neg = o => -Object.values(o).filter(x => x < 0).reduce((a, b) => a + b, 0);
   const B = p => c.bal(p, to), Dpos = p => Math.max(0, B(p)), Cpos = p => Math.max(0, -B(p));
@@ -408,7 +410,7 @@ function B01_DN(c, to, ver) {
   if (t99) { L['124'] = 0; L['125'] = 0; L['126'] = 0; L['120'] = S('121', '122', '123', '124', '125', '126'); } else L['120'] = S('121', '122', '123');
   const otherRecv = B(['141', '244']) + (t99 ? 0 : B(['1385'])) + sumPos(oth);
   if (t99) {
-    L['131'] = pos(pr); L['132'] = pos(pp); L['133'] = B(['1362', '1363', '1368']); L['134'] = Dpos(['337']); L['135'] = otherRecv; L['136'] = B(['2293']); L['137'] = B(['1381']);
+    L['131'] = pos(pr) - ltR; L['132'] = pos(pp); L['133'] = B(['1362', '1363', '1368']); L['134'] = Dpos(['337']); L['135'] = otherRecv; L['136'] = B(['2293']); L['137'] = B(['1381']);
     L['130'] = S('131', '132', '133', '134', '135', '136', '137');
     L['141'] = B(['151', '152', '153', '154', '155', '156', '157', '158']) + wip62; L['142'] = B(['2294']); L['140'] = S('141', '142');
     L['151'] = 0; L['152'] = 0; L['153'] = 0; L['150'] = 0; // tài sản sinh học: trình bày ở dài hạn
@@ -416,7 +418,7 @@ function B01_DN(c, to, ver) {
     L['160'] = S('161', '162', '163', '164', '165');
     L['100'] = S('110', '120', '130', '140', '150', '160');
   } else {
-    L['131'] = pos(pr); L['132'] = pos(pp); L['133'] = B(['1362', '1363', '1368']); L['134'] = Dpos(['337']); L['135'] = B(['1283']); L['136'] = otherRecv; L['137'] = B(['2293']); L['139'] = B(['1381']);
+    L['131'] = pos(pr) - ltR; L['132'] = pos(pp); L['133'] = B(['1362', '1363', '1368']); L['134'] = Dpos(['337']); L['135'] = B(['1283']); L['136'] = otherRecv; L['137'] = B(['2293']); L['139'] = B(['1381']);
     L['130'] = S('131', '132', '133', '134', '135', '136', '137', '139');
     L['141'] = B(['151', '152', '153', '154', '155', '156', '157', '158']) + wip62; L['149'] = B(['2294']); L['140'] = S('141', '149');
     L['151'] = B(['242']); L['152'] = B(['133']); L['153'] = sumPos(tax); L['154'] = Dpos(['171']); L['155'] = B(['2288']);
@@ -424,7 +426,7 @@ function B01_DN(c, to, ver) {
     L['100'] = S('110', '120', '130', '140', '150');
   }
   // --- Tài sản dài hạn
-  L['211'] = 0; L['212'] = 0; L['213'] = B(['1361']); L['214'] = 0; L['215'] = 0; L['216'] = 0; if (!t99) L['219'] = 0;
+  L['211'] = ltR; L['212'] = 0; L['213'] = B(['1361']); L['214'] = 0; L['215'] = 0; L['216'] = 0; if (!t99) L['219'] = 0;
   L['210'] = S('211', '212', '213', '214', '215', '216', '219');
   L['222'] = B(['211']); L['223'] = B(['2141']); L['221'] = S('222', '223');
   L['225'] = B(['212']); L['226'] = B(['2142']); L['224'] = S('225', '226');
@@ -448,18 +450,18 @@ function B01_DN(c, to, ver) {
   const otherPay = Cpos(['3381', '3382', '3383', '3384', '3385', '3386']) + sumNeg(oth.slice(0, 2)) + Cpos(['344']);
   const fin = -B(['341']) - B(t99 ? ['343'] : ['3431']);
   if (t99) {
-    L['311'] = neg(pp); L['312'] = neg(pr); L['313'] = -B(['332']); L['314'] = sumNeg(tax); L['315'] = Cpos(['334']) ; L['316'] = -B(['335']); L['317'] = -B(['3362', '3363', '3368']);
+    L['311'] = neg(pp) - ltP; L['312'] = neg(pr); L['313'] = -B(['332']); L['314'] = sumNeg(tax); L['315'] = Cpos(['334']) ; L['316'] = -B(['335']); L['317'] = -B(['3362', '3363', '3368']);
     L['318'] = Cpos(['337']); L['319'] = -B(['3387']); L['320'] = otherPay; L['321'] = fin; L['322'] = -B(['352']); L['323'] = -B(['353']); L['324'] = -B(['357']); L['325'] = Cpos(['171']);
     L['310'] = S('311', '312', '313', '314', '315', '316', '317', '318', '319', '320', '321', '322', '323', '324', '325');
     for (const k of ['331', '332', '333', '334', '336', '337', '338', '339', '340', '341', '342', '343', '344']) L[k] = 0;
-    L['335'] = -B(['3361']); L['340'] = 0; L['341'] = 0; L['342'] = -B(['347']); L['344'] = -B(['356']);
+    L['331'] = ltP; L['335'] = -B(['3361']); L['340'] = 0; L['341'] = 0; L['342'] = -B(['347']); L['344'] = -B(['356']);
     L['330'] = S('331', '332', '333', '334', '335', '336', '337', '338', '339', '340', '341', '342', '343', '344');
   } else {
-    L['311'] = neg(pp); L['312'] = neg(pr); L['313'] = sumNeg(tax); L['314'] = Cpos(['334']); L['315'] = -B(['335']); L['316'] = -B(['3362', '3363', '3368']); L['317'] = Cpos(['337']);
+    L['311'] = neg(pp) - ltP; L['312'] = neg(pr); L['313'] = sumNeg(tax); L['314'] = Cpos(['334']); L['315'] = -B(['335']); L['316'] = -B(['3362', '3363', '3368']); L['317'] = Cpos(['337']);
     L['318'] = -B(['3387']); L['319'] = otherPay; L['320'] = fin; L['321'] = -B(['352']); L['322'] = -B(['353']); L['323'] = -B(['357']); L['324'] = Cpos(['171']);
     L['310'] = S('311', '312', '313', '314', '315', '316', '317', '318', '319', '320', '321', '322', '323', '324');
     for (const k of ['331', '332', '333', '335', '336', '337', '338', '339', '340', '342']) L[k] = 0;
-    L['334'] = -B(['3361']); L['339'] = -B(['3432']); L['341'] = -B(['347']); L['343'] = -B(['356']);
+    L['331'] = ltP; L['334'] = -B(['3361']); L['339'] = -B(['3432']); L['341'] = -B(['347']); L['343'] = -B(['356']);
     L['330'] = S('331', '332', '333', '334', '335', '336', '337', '338', '339', '340', '341', '342', '343');
   }
   L['300'] = S('310', '330');
@@ -753,6 +755,8 @@ const TH_BOOKS = [
   { key: 'TSCD', name: 'Sổ tài sản cố định – Bảng tính khấu hao (hao mòn) TSCĐ', required: false, optional: true, nocode: true },
   { key: 'PBCP', name: 'Bảng phân bổ chi phí trả trước, công cụ dụng cụ (TK 242)', required: false, optional: true, nocode: true },
   { key: 'THCN', name: 'Bảng tổng hợp công nợ (131, 136, 138, 141, 331, 334, 338...)', required: false, optional: true, nocode: true },
+  { key: 'TUOINO_R', name: 'Phân tích tuổi nợ phải thu khách hàng (hạn thanh toán, quá hạn)', required: false, optional: true, nocode: true },
+  { key: 'TUOINO_P', name: 'Phân tích tuổi nợ phải trả nhà cung cấp (hạn thanh toán, quá hạn)', required: false, optional: true, nocode: true },
   { key: 'THTK', name: 'Bảng tổng hợp nhập – xuất – tồn kho (151–157)', required: false, optional: true, nocode: true },
   { key: 'LLTHCP', name: 'Báo cáo lãi lỗ theo đối tượng THCP', required: false, optional: true, nocode: true },
 ];
@@ -810,6 +814,8 @@ function bookList0(company) {
     { key: 'CDTK', name: 'Bảng cân đối tài khoản', required: true },
     { key: 'B01_DN', name: company.regime === 'TT99' ? 'B01-DN Báo cáo tình hình tài chính' : 'B01-DN Bảng cân đối kế toán', required: true },
     { key: 'B02_DN', name: 'B02-DN Báo cáo kết quả hoạt động kinh doanh', required: true },
+    { key: 'B03_DN', name: 'B03-DN Báo cáo lưu chuyển tiền tệ (phương pháp trực tiếp)', required: true },
+    { key: 'B09', name: 'B09-DN Bản thuyết minh báo cáo tài chính', required: true },
   ];
   return [
     { key: 'NKC', name: 'S03a-DNN Sổ Nhật ký chung', required: true }, { key: 'SOCAI', name: 'S03b-DNN Sổ Cái', required: true },
@@ -818,6 +824,8 @@ function bookList0(company) {
     { key: 'THCP', name: 'Sổ chi phí theo đối tượng tập hợp chi phí', required: false },
     { key: 'CDTK', name: 'F01-DNN Bảng cân đối tài khoản', required: true }, { key: 'B01_DNN', name: 'B01a-DNN Báo cáo tình hình tài chính', required: true },
     { key: 'B02_DNN', name: 'B02-DNN Báo cáo kết quả hoạt động kinh doanh', required: true },
+    { key: 'B03_DNN', name: 'B03-DNN Báo cáo lưu chuyển tiền tệ (phương pháp trực tiếp, khuyến khích lập)', required: false },
+    { key: 'B09', name: 'B09-DNN Bản thuyết minh báo cáo tài chính', required: true },
   ];
 }
 
@@ -834,9 +842,11 @@ function run(companyId, key, q) {
     NKC: () => nhatKyChung(c, from, to), SOCAI: () => soCai(c, q.account || '111', from, to), CDTK: () => bangCanDoiTK(c, from, to),
     B01_DNN: () => B01_DNN(c, to), B02_DNN: () => B02_DNN(c, from, to),
     TSCD: () => require('./assets').report(companyId, 'TS', from, to), PBCP: () => require('./assets').report(companyId, 'PB', from, to),
-    THCN: () => tongHopCongNo(c, from, to, q.acc), THTK: () => tongHopTonKho(c, from, to, q.wh_id), LLTHCP: () => laiLoTHCP(c, from, to),
+    THCN: () => tongHopCongNo(c, from, to, q.acc), TUOINO_R: () => require('./aging').report(c, 'R', to), TUOINO_P: () => require('./aging').report(c, 'P', to), THTK: () => tongHopTonKho(c, from, to, q.wh_id), LLTHCP: () => laiLoTHCP(c, from, to),
     B01_BCTC: () => B01_BCTC(c, to), B02_BCTC: () => B02_BCTC(c, from, to), BCQT: () => BCQT(c, from, to),
     B01_DN: () => B01_DN(c, to, c.company.regime), B02_DN: () => B02_DN(c, from, to, c.company.regime),
+    B03_DN: () => require('./fsnotes').B03(c, from, to), B03_DNN: () => require('./fsnotes').B03(c, from, to),
+    B09: () => require('./fsnotes').B09(c, from, to, ['TT99', 'TT200'].includes(c.company.regime) ? B02_DN(c, from, to, c.company.regime) : B02_DNN(c, from, to)),
   };
   if (!map[key]) throw new Error('Không có mẫu sổ này');
   return { key, from, to, company: c.company, data: map[key]() };
@@ -855,4 +865,16 @@ function dashboard(companyId, from, to) {
   };
 }
 
-module.exports = { run, bookList, dashboard };
+// Tổng hợp một DN cho báo cáo nhiều khách hàng (B7): doanh thu, lợi nhuận, thuế phát sinh trong kỳ, tiền, công nợ
+function summary(companyId, from, to) {
+  const c = new Ctx(companyId), d = dashboard(companyId, from, to);
+  let vat;
+  if (c.company.vat_method === 'KT') { const rs = c.period(from, to); vat = rs.filter(r => r.kind === 'vat_out').reduce((s, r) => s + r.amount, 0) - rs.filter(r => r.kind === 'vat_in').reduce((s, r) => s + r.amount, 0); }
+  else vat = vatDirect(c, from, to);
+  const cit = c.company.regime === 'TT24' ? 0 : citCalc(c, from, to);
+  const q = db.prepare(`SELECT COUNT(*) n, MAX(date) last, SUM(CASE WHEN type='BAN' THEN 1 ELSE 0 END) ban, SUM(CASE WHEN type='MUA' THEN 1 ELSE 0 END) mua FROM vouchers WHERE company_id=? AND date BETWEEN ? AND ?`).get(companyId, from, to);
+  const last = db.prepare('SELECT MAX(date) d, MAX(created_at) c FROM vouchers WHERE company_id=?').get(companyId);
+  return { ...d, thue_gtgt: r0(vat), thue_tn: r0(cit), so_ct: q.n, so_ban: q.ban || 0, so_mua: q.mua || 0, ct_cuoi: last.d, nhap_cuoi: last.c };
+}
+
+module.exports = { run, bookList, dashboard, summary, Ctx, pnl, citCalc };
