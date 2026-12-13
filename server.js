@@ -19,8 +19,10 @@ app.use((req, res, next) => {
   if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
   next();
 });
-app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
+// Nhập file (Excel, XML hóa đơn, sao kê) gửi kèm nội dung file: cho phép tới 25MB, chỉ sau khi đã đăng nhập (xem route)
+const jsonSmall = express.json({ limit: '2mb' }), jsonBig = express.json({ limit: '25mb' });
+app.use((req, res, next) => (/^\/api\/c\/\d+\/import\//.test(req.path) && req.cookies?.sid ? jsonBig : jsonSmall)(req, res, next));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------- Mật khẩu & phiên ----------
@@ -471,14 +473,15 @@ co.post('/closing', wrap(req => ({ id: P.closingEntries(req.company, req.user.id
 
 // Số dư đầu kỳ
 co.get('/openings', wrap(req => db.prepare("SELECT * FROM journal WHERE company_id=? AND src='open' ORDER BY id").all(cid(req))));
-co.put('/openings', wrap(req => {
-  const rows = req.body.rows || [];
-  if (req.company.locked_until) throw new Error('DN đã khóa sổ, không sửa số dư đầu kỳ được');
-  const items = new Map(db.prepare('SELECT * FROM items WHERE company_id=?').all(cid(req)).map(i => [i.id, i]));
-  const cash = new Map(db.prepare('SELECT * FROM cash_accounts WHERE company_id=?').all(cid(req)).map(i => [i.id, i]));
+co.put('/openings', wrap(req => { saveOpenings(req.company, req.body.rows || []); return { ok: true }; }));
+function saveOpenings(company, rows) {
+  const cid = () => company.id;
+  if (company.locked_until) throw new Error('DN đã khóa sổ, không sửa số dư đầu kỳ được');
+  const items = new Map(db.prepare('SELECT * FROM items WHERE company_id=?').all(cid()).map(i => [i.id, i]));
+  const cash = new Map(db.prepare('SELECT * FROM cash_accounts WHERE company_id=?').all(cid()).map(i => [i.id, i]));
   tx(() => {
-    db.prepare("DELETE FROM journal WHERE company_id=? AND src='open'").run(cid(req));
-    const defWh = db.prepare('SELECT MIN(id) id FROM warehouses WHERE company_id=?').get(cid(req))?.id || null;
+    db.prepare("DELETE FROM journal WHERE company_id=? AND src='open'").run(cid());
+    const defWh = db.prepare('SELECT MIN(id) id FROM warehouses WHERE company_id=?').get(cid())?.id || null;
     const ins = db.prepare(`INSERT INTO journal (company_id, src, date, debit, credit, amount, description, partner_id, item_id, qty, debit_cash_id, credit_cash_id, kind, debit_partner_id, credit_partner_id, debit_wh_id) VALUES (?, 'open', '1900-01-01', ?, ?, ?, 'Số dư đầu kỳ', ?, ?, ?, ?, NULL, ?, ?, ?, ?)`);
     for (const r of rows) {
       let acc = r.account; const amt = Math.round(+r.amount || 0); if (!amt && !+r.qty) continue;
@@ -488,12 +491,28 @@ co.put('/openings', wrap(req => {
       if (!acc) throw new Error('Thiếu tài khoản cho số dư đầu kỳ');
       const side = r.side === 'C' ? 'C' : 'D';
       const pid = r.partner_id ? +r.partner_id : null;
-      ins.run(cid(req), side === 'D' ? acc : '000', side === 'D' ? '000' : acc, amt, pid, r.item_id ? +r.item_id : null, +r.qty || 0, cashId, kind,
+      ins.run(cid(), side === 'D' ? acc : '000', side === 'D' ? '000' : acc, amt, pid, r.item_id ? +r.item_id : null, +r.qty || 0, cashId, kind,
         side === 'D' ? pid : null, side === 'C' ? pid : null, kind === 'open_stock' ? (+r.wh_id || +items.get(+r.item_id)?.wh_id || defWh) : null);
     }
   });
-  return { ok: true };
-}));
+}
+
+// ---------- Nhập từ Excel: danh mục, số dư đầu kỳ ----------
+const IM = require('./src/importer');
+const fileBuf = b => { if (!b || !b.file) throw new Error('Chưa chọn file'); return Buffer.from(String(b.file).replace(/^data:[^,]*,/, ''), 'base64'); };
+co.get('/import/template', (req, res) => {
+  res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="MauNhapLieu_KetoanATA.xlsx"` });
+  res.send(IM.template(req.company));
+});
+co.post('/import/catalog', (req, res) => {
+  try {
+    const apply = !!req.body.apply;
+    if (apply && req.body.has_openings && req.role !== 'quanly' && req.company.locked_until) throw new Error('DN đã khóa sổ');
+    const r = IM.run(req.company, fileBuf(req.body), { apply, target: req.body.target || null, saveOpenings });
+    if (apply) { req._audited = 1; audit(cid(req), req.user.id, 'Nhập Excel', `${req.body.name || ''}: ` + r.report.map(x => `${x.sheet} +${x.add}/~${x.update}`).join(', '), req.ip); }
+    res.json(r);
+  } catch (e) { res.status(400).json({ error: e.message, errors: e.errors }); }
+});
 
 // Sổ sách, báo cáo
 co.get('/reports/:key', wrap(req => R.run(cid(req), req.params.key, req.query)));

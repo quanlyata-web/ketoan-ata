@@ -17,7 +17,7 @@ async function api(method, url, body) {
   const r = await fetch('/api' + url, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && url !== '/login') { S.me = null; location.hash = '#/login'; throw new Error(j.error || 'Hết phiên đăng nhập'); }
-  if (!r.ok) throw new Error(j.error || 'Lỗi máy chủ');
+  if (!r.ok) throw Object.assign(new Error(j.error || 'Lỗi máy chủ'), { errors: j.errors });
   return j;
 }
 const C = u => `/c/${S.cid}${u}`;
@@ -352,7 +352,8 @@ on(/^\/cat\/(\w+)$/, async (t) => {
     : `<input id="e_${c[0]}" value="${esc(c[2] === 'num' ? (x[c[0]] ?? '') : x[c[0]])}">`;
   page('/cat/' + t, `<h1>${cfg.title}</h1>${cfg.note ? `<p class="mut">${cfg.note}</p>` : ''}
     <div class="card" id="edit" style="display:none"></div>
-    <div class="toolbar">${canWrite() ? '<button class="pri" id="add">+ Thêm mới</button>' : ''}<div><input id="flt" placeholder="Lọc nhanh..."></div></div>
+    <div class="card" id="imp" style="display:none"></div>
+    <div class="toolbar">${canWrite() ? `<button class="pri" id="add">+ Thêm mới</button>${['partners', 'items'].includes(t) ? '<button id="impb">Nhập từ Excel</button>' : ''}` : ''}<div><input id="flt" placeholder="Lọc nhanh..."></div></div>
     <div class="card"><table id="tbl"><tr>${cfg.cols.map(c => `<th>${c[1]}</th>`).join('')}</tr>${list.map(x => `<tr class="click" data-id="${x.id}">${cfg.cols.map(c => `<td class="${c[2] === 'num' ? 'n' : c[2] === 'bool' ? 'c' : ''}">${show(c, x)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="9" class="c mut">Chưa có dữ liệu</td></tr>`}</table></div>`);
   const edit = (x) => {
     const el = $('#edit'); el.style.display = '';
@@ -366,6 +367,7 @@ on(/^\/cat\/(\w+)$/, async (t) => {
     if ($('#dl')) $('#dl').onclick = async () => { if (!confirm('Xóa?')) return; try { await api('DELETE', C(`/${t}/${x.id}`)); await loadMeta(); route(); } catch (e) { toast(e.message, true); } };
     el.scrollIntoView();
   };
+  if ($('#impb')) $('#impb').onclick = () => importBox($('#imp'), { target: t });
   if ($('#add')) $('#add').onclick = () => edit(t === 'partners' ? { is_customer: 1 } : t === 'items' ? { vat_rate: 10 } : t === 'assets' ? { kind: 'TS', method: 'M' } : {});
   $$('#tbl tr[data-id]').forEach(tr => tr.onclick = () => edit(list.find(x => x.id == tr.dataset.id)));
   $('#flt').oninput = e => { const s = e.target.value.toLowerCase(); $$('#tbl tr[data-id]').forEach(tr => tr.style.display = tr.textContent.toLowerCase().includes(s) ? '' : 'none'); };
@@ -395,6 +397,7 @@ on(/^\/openings$/, async () => {
   const tt58 = isTT58();
   const otherAccs = c => !/^(111|112|131|331|15)/.test(c) && !/^[5-9]/.test(c);
   page('/openings', `<h1>Số dư đầu kỳ (ngày bắt đầu: ${dvn(m.company.start_date)})</h1>
+    ${canWrite() ? '<div class="toolbar"><button id="impb">Nhập số dư từ Excel</button></div><div class="card" id="imp" style="display:none"></div>' : ''}
     <p class="mut">Nhập số dư tại thời điểm bắt đầu sử dụng phần mềm. DN chuyển từ TT 132/2018 sang TT 58/2026 dùng số dư cuối năm 2026 trên sổ cũ.${tt58 ? ' Với TT58, "Khoản mục" tương ứng với các chỉ tiêu trên Báo cáo tình hình tài chính B01-DNSN.' : ''}</p>
     <div class="card"><h2 style="margin-top:0">1. Tiền</h2><table><tr><th>Quỹ / tài khoản</th><th>Số dư</th></tr>${cash.map(x => `<tr><td>${esc(x.c.name)}</td><td class="n"><input class="oc" data-id="${x.c.id}" value="${fmt(x.amt)}" style="text-align:right"></td></tr>`).join('')}</table></div>
     <div class="card"><h2 style="margin-top:0">2. Công nợ phải thu, phải trả</h2><table id="tp"></table><button id="ap">+ Dòng</button></div>
@@ -425,6 +428,7 @@ on(/^\/openings$/, async () => {
     $$('.oc').forEach(e => e.onchange = check);
   }
   drawP(); drawS(); drawO(); check();
+  if ($('#impb')) $('#impb').onclick = () => importBox($('#imp'), { target: 'openings' });
   $('#ap').onclick = () => { pRows.push({ account: '131', side: 'D' }); drawP(); };
   $('#as').onclick = () => { sRows.push({}); drawS(); };
   $('#ao').onclick = () => { oRows.push(tt58 ? { account: '4111', side: 'C' } : { side: 'D' }); drawO(); };
@@ -577,6 +581,35 @@ function renderReport(key, d, prev) {
 
 // ---------------- Thông tin DN, khóa sổ ----------------
 const TT58G = ['', 'Nhóm 1: GTGT và TNDN theo tỷ lệ % doanh thu', 'Nhóm 2: GTGT theo tỷ lệ %, TNDN theo thu nhập tính thuế', 'Nhóm 3: GTGT khấu trừ, TNDN theo tỷ lệ % doanh thu', 'Nhóm 4: GTGT khấu trừ, TNDN theo thu nhập tính thuế'];
+// ---------------- Nhập dữ liệu từ file (dùng chung) ----------------
+const readFileB64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => no(new Error('Không đọc được file')); r.readAsDataURL(f); });
+const KIND_VI = { partners: 'Khách hàng, NCC', items: 'Hàng hóa, dịch vụ', openings: 'Số dư đầu kỳ' };
+const errTable = errs => errs?.length ? `<h3 style="color:var(--err)">Dòng lỗi (${errs.length}) – sửa trong file rồi chọn lại</h3><table><tr><th>Sheet</th><th>Dòng</th><th>Lỗi</th></tr>${errs.slice(0, 200).map(e => tr([esc(e.sheet), [e.row, 'c'], esc(e.msg)])).join('')}</table>` : '';
+// Hộp nhập Excel danh mục / số dư: chọn file -> xem trước -> ghi
+function importBox(el, { target, onDone }) {
+  el.style.display = '';
+  el.innerHTML = `<h2 style="margin-top:0">Nhập từ Excel</h2>
+    <p class="mut">Dùng <a href="/api${C('/import/template')}">file mẫu (.xlsx)</a> hoặc file danh mục xuất từ phần mềm khác (MISA...). File có thể gồm nhiều sheet: Khách hàng – NCC, Hàng hóa – dịch vụ, Số dư đầu kỳ. Phần mềm hiện bản xem trước trước khi ghi.</p>
+    <div class="row"><div class="w2"><input type="file" id="im_f" accept=".xlsx"></div><button id="im_x">Đóng</button></div><div id="im_r"></div>`;
+  let b64 = null, name = '';
+  $('#im_x').onclick = () => { el.style.display = 'none'; };
+  $('#im_f').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return; name = f.name; b64 = await readFileB64(f);
+    $('#im_r').innerHTML = '<p class="mut">Đang đọc file...</p>';
+    try {
+      const r = await api('POST', C('/import/catalog'), { file: b64, target, name });
+      const hasOpen = r.report.some(x => x.kind === 'openings' && x.add);
+      $('#im_r').innerHTML = `<table style="margin-top:10px"><tr><th>Sheet</th><th>Loại dữ liệu</th><th class="n">Số dòng</th><th class="n">Thêm mới</th><th class="n">Cập nhật</th><th>Ví dụ</th></tr>${r.report.map(x => tr([esc(x.sheet), KIND_VI[x.kind], [x.rows, 'n'], [x.add, 'n'], [x.update || '', 'n'], x.kind === 'openings' ? `Tổng Dư Nợ ${fmt0(x.debit)} · Dư Có ${fmt0(x.credit)} ${Math.round(x.debit - x.credit) ? `<span class="tag warn">Lệch ${fmt0(x.debit - x.credit)}</span>` : '<span class="tag req">Cân đối</span>'}` : esc(x.sample.join('; '))])).join('')}</table>
+        ${hasOpen ? '<p class="tag warn" style="margin-top:8px">Nhập sheet số dư sẽ thay toàn bộ số dư đầu kỳ hiện có.</p>' : ''}${errTable(r.errors)}
+        ${r.errors.length ? '' : `<button class="pri" id="im_ok" style="margin-top:10px">Ghi dữ liệu vào phần mềm</button>`}`;
+      if ($('#im_ok')) $('#im_ok').onclick = async () => {
+        if (hasOpen && !confirm('Thay toàn bộ số dư đầu kỳ bằng số liệu trong file?')) return;
+        try { await api('POST', C('/import/catalog'), { file: b64, target, name, apply: true, has_openings: hasOpen }); toast('Đã nhập dữ liệu từ Excel'); await loadMeta(); onDone ? onDone() : route(); } catch (e) { toast(e.message, true); $('#im_r').insertAdjacentHTML('beforeend', errTable(e.errors)); }
+      };
+    } catch (e2) { $('#im_r').innerHTML = `<p class="tag warn">${esc(e2.message)}</p>${errTable(e2.errors)}`; }
+  };
+}
+
 // ---------------- Công việc, hạn nộp hồ sơ ----------------
 let TQ = { assignee: null, status: 'open', company_id: '', range: '45' };
 const TS_CLASS = { todo: '', doing: 'blue', waiting: 'amber', review: 'violet', done: 'green', skip: 'grey' };
