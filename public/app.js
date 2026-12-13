@@ -31,7 +31,7 @@ function shell(active, content) {
   const m = S.meta, tt58 = isTT58();
   const L = (h, t) => `<a href="#${h}" class="${active === h ? 'on' : ''}">${t}</a>`;
   return `<div class="layout"><nav class="side">
-    <div class="brand">Kế toán ATA<small>Phần mềm kế toán đa chế độ</small></div>
+    <div class="brand"><img src="/logo.png" alt="ATA"><span>Kế toán ATA<small>Phần mềm kế toán đa chế độ</small></span></div>
     ${m ? `${L('/', 'Tổng quan')}
     <div class="grp">Chứng từ</div>
     ${L('/hachtoan/BR', 'Hóa đơn BR')}${L('/hachtoan/MV', 'Hóa đơn MV')}${L('/hachtoan/KHAC', 'Nghiệp vụ khác')}${L('/hachtoan/KC', 'Kết chuyển KQKD')}
@@ -77,7 +77,7 @@ const page = (active, html) => { $('#app').innerHTML = shell(active, html); };
 const needCompany = () => { if (!S.meta) { page('', `<div class="card">Chưa có doanh nghiệp nào. ${S.me.user.is_admin ? '<a href="#/admin">Tạo doanh nghiệp</a>' : 'Liên hệ quản trị để được phân quyền.'}</div>`); return true; } return false; };
 
 function renderLogin() {
-  $('#app').innerHTML = `<div class="login card"><h1>Kế toán ATA</h1>
+  $('#app').innerHTML = `<div class="login card"><img class="login-logo" src="/logo.png" alt="Logo ATA"><h1>Kế toán ATA</h1><p class="mut login-sub">Công ty Cổ phần Tư vấn Thuế ATA</p>
     <div style="margin-bottom:10px"><label>Tên đăng nhập</label><input id="u" autofocus></div>
     <div style="margin-bottom:6px"><label>Mật khẩu</label><input id="p" type="password" autocomplete="current-password"></div>
     <div style="margin-bottom:14px"><label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="showp"> Hiện mật khẩu (dùng khi gõ qua Remote Desktop)</label></div>
