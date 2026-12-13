@@ -547,6 +547,17 @@ co.post('/import/catalog', (req, res) => {
 // Sổ sách, báo cáo
 co.get('/reports/:key', wrap(req => R.run(cid(req), req.params.key, req.query)));
 co.get('/checks', wrap(req => require('./src/checks').run(req.company, req.query.from || '1900-01-01', req.query.to || '2999-12-31')));
+// Tờ khai thuế GTGT 01/GTGT, 04/GTGT (TT 89/2026/TT-BTC)
+const VR = require('./src/vatreturn');
+const vrQ = q => { let ov = {}; try { ov = q.ov ? JSON.parse(q.ov) : {}; } catch { } return { from: q.from, kind: q.kind, ov, lan: Math.max(0, Math.min(99, +q.lan || 0)), cqt: String(q.cqt || '').slice(0, 10) }; };
+co.get('/vat-return', wrap(req => VR.build(req.company, vrQ(req.query))));
+co.get('/vat-return/xml', (req, res) => {
+  try {
+    const r = VR.xml(req.company, vrQ(req.query));
+    audit(cid(req), req.user.id, 'Xuất XML tờ khai GTGT', r.name, req.ip);
+    res.set({ 'Content-Type': 'application/xml; charset=utf-8', 'Content-Disposition': `attachment; filename="${r.name}"` }).send(r.xml);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 co.get('/dashboard', wrap(req => R.dashboard(cid(req), req.query.from, req.query.to)));
 co.get('/audit', managerOnly, wrap(req => db.prepare('SELECT a.*, u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id WHERE company_id=? ORDER BY a.id DESC LIMIT 300').all(cid(req))));
 

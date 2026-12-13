@@ -42,7 +42,7 @@ function shell(active, content) {
     ${L('/cat/partners', 'Khách hàng, NCC')}${L('/cat/items', 'Hàng hóa, dịch vụ')}${L('/cat/cash_accounts', 'Quỹ tiền, ngân hàng')}${L('/cat/warehouses', 'Kho')}${L('/cat/cost_objects', 'Đối tượng THCP')}${L('/cat/business_lines', 'Ngành nghề, tỷ lệ thuế')}
     ${tt58 ? '' : L('/accounts', 'Hệ thống tài khoản')}${L('/openings', 'Số dư đầu kỳ')}
     <div class="grp">Tài sản</div>${L('/cat/assets', 'TSCĐ, CCDC, CP trả trước')}${L('/khauhao', 'Khấu hao, phân bổ')}
-    <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}
+    <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tokhai', 'Tờ khai thuế GTGT')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
     ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Đổi mật khẩu')}
   </nav><div class="side-mask" id="sidemask"></div><div><div class="top">
@@ -747,6 +747,92 @@ on(/^\/saoke$/, async () => {
   };
   $('#bk_f').onchange = async e => { const f = e.target.files[0]; if (!f) return; name = f.name; b64 = await readFileB64(f); load(); };
   $('#bk_a').onchange = load;
+});
+
+// ---------------- Tờ khai thuế GTGT (01/GTGT, 04/GTGT) ----------------
+let TK = { kind: '', month: '', ov: {}, key: '', lan: 0, cqt: '' };
+on(/^\/tokhai$/, async () => {
+  if (needCompany()) return;
+  const m = S.meta, c = m.company;
+  if (!TK.kind) TK.kind = c.vat_period === 'M' ? 'M' : 'Q';
+  if (!TK.month) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - (TK.kind === 'Q' ? 3 : 1)); TK.month = d.toISOString().slice(0, 7); }
+  const key = `${S.cid}|${TK.kind}|${TK.month}`; if (TK.key !== key) { TK.ov = {}; TK.key = key; }
+  const qs = () => new URLSearchParams({ from: TK.month + '-01', kind: TK.kind, ov: JSON.stringify(TK.ov), lan: TK.lan, cqt: TK.cqt }).toString();
+  let R;
+  try { R = await api('GET', C('/vat-return?' + qs())); }
+  catch (e) { return page('/tokhai', `<h1>Tờ khai thuế GTGT</h1><div class="card"><span class="tag warn">${esc(e.message)}</span></div>`); }
+  const v = R.v, A = v.auto, ed = canWrite();
+  const num = (k, edit) => {
+    if (!edit || !ed) return `<td class="n">${k === 'ct21' && R.form === '01' ? (v.ct21 === true ? '[X]' : '[ ]') : fmt0(v[k])}</td>`;
+    const changed = TK.ov[k] !== undefined && +TK.ov[k] !== +(A[k] || 0);
+    return `<td class="n"><input data-ct="${k}" value="${fmt0(v[k])}" style="width:130px;text-align:right${changed ? ';background:#fef3c7' : ''}" title="${changed ? 'Đã sửa tay. Số tự tính: ' + fmt0(A[k]) : 'Số tự tính từ chứng từ, có thể sửa'}"></td>`;
+  };
+  const E01 = new Set(['ct22', 'ct23', 'ct23a', 'ct24', 'ct24a', 'ct25', 'ct26', 'ct29', 'ct30', 'ct31', 'ct32', 'ct32a', 'ct32b', 'ct33', 'ct34a', 'ct37', 'ct38', 'ct39a', 'ct40b', 'ct42']);
+  // [STT, chỉ tiêu, mã giá trị, mã thuế, in đậm]
+  const L01 = [
+    ['A', 'Không phát sinh hoạt động mua, bán trong kỳ (đánh dấu "X")', null, 'ct21', 1],
+    ['B', 'Thuế GTGT còn được khấu trừ kỳ trước chuyển sang', null, 'ct22', 1],
+    ['C', 'Kê khai thuế GTGT phải nộp ngân sách nhà nước', null, null, 1],
+    ['I', 'Hàng hoá, dịch vụ (HHDV) mua vào trong kỳ', null, null, 1],
+    ['1', 'Giá trị và thuế GTGT của hàng hoá, dịch vụ mua vào', 'ct23', 'ct24'],
+    ['', 'Trong đó: hàng hoá nhập khẩu', 'ct23a', 'ct24a'],
+    ['2', 'Thuế GTGT của HHDV mua vào được khấu trừ kỳ này', null, 'ct25'],
+    ['II', 'Hàng hoá, dịch vụ bán ra trong kỳ', null, null, 1],
+    ['1', 'Hàng hóa, dịch vụ bán ra không chịu thuế GTGT', 'ct26', null],
+    ['2', 'Hàng hóa, dịch vụ bán ra chịu thuế GTGT ([27]=[29]+[30]+[32]+[32a]−[32b]; [28]=[31]+[33])', 'ct27', 'ct28'],
+    ['a', 'Hàng hoá, dịch vụ bán ra chịu thuế suất 0%', 'ct29', null],
+    ['b', 'Hàng hoá, dịch vụ bán ra chịu thuế suất 5%', 'ct30', 'ct31'],
+    ['c', 'Hàng hoá, dịch vụ bán ra chịu thuế suất 10% (gồm cả mức giảm còn 8%)', 'ct32', 'ct33'],
+    ['d', 'Hàng hoá, dịch vụ bán ra không phải kê khai, tính nộp thuế GTGT', 'ct32a', null],
+    ['đ', 'Hàng hoá, dịch vụ không thuộc giá tính thuế GTGT (chỉ tiêu mới)', 'ct32b', null],
+    ['3', 'Hàng hoá, dịch vụ không thuộc phạm vi điều chỉnh của Luật Thuế GTGT (chỉ tiêu mới)', 'ct34a', null],
+    ['4', 'Tổng doanh thu và thuế GTGT của HHDV bán ra ([34]=[26]+[27]+[34a]; [35]=[28])', 'ct34', 'ct35'],
+    ['III', 'Thuế GTGT phát sinh trong kỳ ([36]=[35]−[25])', null, 'ct36', 1],
+    ['IV', 'Điều chỉnh giảm thuế GTGT còn được khấu trừ của các kỳ trước', null, 'ct37'],
+    ['', 'Điều chỉnh tăng thuế GTGT còn được khấu trừ của các kỳ trước', null, 'ct38'],
+    ['V', 'Thuế GTGT nhận bàn giao được khấu trừ trong kỳ', null, 'ct39a'],
+    ['VI', 'Xác định nghĩa vụ thuế GTGT phải nộp trong kỳ', null, null, 1],
+    ['1', 'Thuế GTGT phải nộp của hoạt động sản xuất kinh doanh trong kỳ ([40a]=[36]−[22]+[37]−[38]−[39a] ≥ 0)', null, 'ct40a'],
+    ['2', 'Thuế GTGT mua vào của dự án đầu tư được bù trừ với thuế GTGT phải nộp', null, 'ct40b'],
+    ['3', 'Thuế GTGT còn phải nộp trong kỳ ([40]=[40a]−[40b])', null, 'ct40', 1],
+    ['4', 'Thuế GTGT chưa khấu trừ hết kỳ này (< 0)', null, 'ct41'],
+    ['4.1', 'Thuế GTGT đề nghị hoàn', null, 'ct42'],
+    ['4.2', 'Thuế GTGT còn được khấu trừ chuyển kỳ sau ([43]=[41]−[42])', null, 'ct43', 1],
+  ];
+  const code = k => k ? `[${k.slice(2)}]` : '';
+  const body01 = () => `<table><tr><th>STT</th><th>Chỉ tiêu</th><th class="c">Mã</th><th class="n">Giá trị HHDV (chưa có thuế GTGT)</th><th class="c">Mã</th><th class="n">Thuế GTGT</th></tr>
+    ${L01.map(([stt, name, a, b, bold]) => `<tr class="${bold ? 'b' : ''}"><td class="c">${stt}</td><td>${esc(name)}</td><td class="c">${code(a)}</td>${a ? num(a, E01.has(a)) : '<td></td>'}<td class="c">${code(b)}</td>${b ? num(b, E01.has(b)) : '<td></td>'}</tr>`).join('')}</table>`;
+  const body04 = () => `<table><tr><th>STT</th><th>Nhóm ngành nghề</th><th class="n">Doanh thu chịu thuế 0% / không chịu thuế</th><th class="n">Doanh thu chịu thuế GTGT</th><th class="n">Thuế GTGT phải nộp</th></tr>
+    <tr><td class="c">1</td><td>Hàng hoá, dịch vụ không chịu thuế GTGT, chịu thuế 0% (tổng)</td><td class="c">[21]</td>${num('ct21', true)}<td></td></tr>
+    ${R.groups04.map((g, i) => `<tr><td class="c">${i + 2}</td><td>${esc(g.name)} (tỷ lệ ${g.pct}%)</td><td></td>${num(g.rev, true).replace('<td class="n">', `<td class="n"><small class="mut">${code(g.rev)}</small> `)}${num(g.tax).replace('<td class="n">', `<td class="n"><small class="mut">${code(g.tax)}</small> `)}</tr>`).join('')}
+    <tr class="b"><td class="c">6</td><td>Tổng cộng</td><td></td><td class="n"><small class="mut">[30]</small> ${fmt0(v.ct30)}</td><td class="n"><small class="mut">[31]</small> ${fmt0(v.ct31)}</td></tr>
+    <tr class="b"><td></td><td>Tổng doanh thu hàng hoá, dịch vụ bán ra ([32]=[21]+[30])</td><td></td><td class="n"><small class="mut">[32]</small> ${fmt0(v.ct32)}</td><td></td></tr></table>`;
+  const bk = (rows, t) => `<table><tr><th>Ngày</th><th>Số CT</th><th>Ký hiệu</th><th>Số HĐ</th><th>${t === 'BAN' ? 'Người mua' : 'Người bán'}</th><th>MST</th><th class="n">Thuế suất</th><th class="n">Giá trị chưa thuế</th><th class="n">Thuế GTGT</th></tr>
+    ${rows.map(r => `<tr class="click" data-id="${r.id}"><td class="c">${dvn(r.date)}</td><td>${esc(r.number)}</td><td>${esc(r.inv_series || '')}</td><td>${esc(r.invoice_no || (r.has_invoice ? '' : 'Không HĐ'))}</td><td>${esc(r.partner || '')}</td><td>${esc(r.tax_code || '')}</td><td class="n">${r.vat_rate}%</td><td class="n">${fmt0(r.amount)}</td><td class="n">${fmt0(r.vat)}</td></tr>`).join('') || '<tr><td colspan="9" class="c mut">Không có hóa đơn</td></tr>'}
+    <tr class="b"><td colspan="7">Tổng cộng</td><td class="n">${fmt0(rows.reduce((s, r) => s + r.amount, 0))}</td><td class="n">${fmt0(rows.reduce((s, r) => s + r.vat, 0))}</td></tr></table>`;
+  const P = R.period, f01 = R.form === '01';
+  page('/tokhai', `<h1>Tờ khai thuế GTGT</h1>
+    <div class="toolbar"><div><label>Kỳ kê khai</label><select id="tk_k"><option value="M" ${TK.kind === 'M' ? 'selected' : ''}>Tháng</option><option value="Q" ${TK.kind === 'Q' ? 'selected' : ''}>Quý</option></select></div>
+    <div><label>${TK.kind === 'Q' ? 'Tháng bất kỳ trong quý' : 'Tháng'}</label><input type="month" id="tk_m" value="${TK.month}"></div>
+    <div><label>Lần nộp</label><select id="tk_l"><option value="0">Lần đầu</option>${[1, 2, 3, 4, 5].map(i => `<option value="${i}" ${+TK.lan === i ? 'selected' : ''}>Bổ sung lần ${i}</option>`).join('')}</select></div>
+    <div><label>Mã CQT nơi nộp</label><input id="tk_c" value="${esc(TK.cqt)}" placeholder="VD: 79xxx" style="width:110px"></div>
+    <span style="flex:1"></span>${Object.keys(TK.ov).length ? '<button id="tk_r">Bỏ số sửa tay</button>' : ''}<button onclick="print()">In tờ khai</button><a class="btn pri" href="/api${C('/vat-return/xml?' + qs())}">Tải XML</a></div>
+    <div class="card"><div style="text-align:center"><b>TỜ KHAI THUẾ GIÁ TRỊ GIA TĂNG</b><br><i>Mẫu số ${R.form}/GTGT ${f01 ? '(áp dụng đối với người nộp thuế tính thuế theo phương pháp khấu trừ có hoạt động sản xuất kinh doanh)' : '(áp dụng đối với người nộp thuế tính thuế theo phương pháp trực tiếp trên doanh thu)'}</i><br>
+    <small>(Ban hành kèm theo Thông tư số 89/2026/TT-BTC của Bộ trưởng Bộ Tài chính)</small><br>[01] Kỳ tính thuế: ${esc(P.label)} (từ ${dvn(P.from)} đến ${dvn(P.to)}) · [02] Lần đầu ${+TK.lan ? '[ ]' : '[X]'} · [03] Bổ sung lần thứ: ${+TK.lan || ''}</div>
+    <p>[04] Tên người nộp thuế: <b>${esc(R.company.name)}</b><br>[05] Mã số thuế: <b>${esc(R.company.tax_code || '')}</b></p>
+    <p class="mut" style="text-align:right">Đơn vị tiền: đồng Việt Nam</p>
+    ${f01 ? body01() : body04()}
+    <p class="mut">Ô nền vàng là số đã sửa tay. Số tự tính lấy từ chứng từ: ${f01 ? 'hóa đơn bán ra thuế suất 0% mặc định vào [26] không chịu thuế (hàng xuất khẩu 0% thì chuyển sang [29]); thuế suất 8% (giảm thuế) kê vào dòng 10%; [25] là thuế GTGT đầu vào đã hạch toán khấu trừ (Nợ TK 133); [22] bằng [43] của kỳ trước, tính nối tiếp từ số dư đầu kỳ TK 133.' : 'doanh thu theo ngành nghề và tỷ lệ % GTGT khai báo ở Danh mục > Ngành nghề, tỷ lệ thuế.'}</p></div>
+    <div class="card"><h2 style="margin-top:0">Bảng kê hóa đơn bán ra trong kỳ (${R.sales.length})</h2>${bk(R.sales, 'BAN')}</div>
+    ${f01 ? `<div class="card"><h2 style="margin-top:0">Bảng kê hóa đơn mua vào trong kỳ (${R.buys.length})</h2>${bk(R.buys, 'MUA')}</div>` : ''}
+    <div class="card"><p class="mut" style="margin:0"><b>File XML</b> theo cấu trúc hồ sơ khai thuế điện tử (HSoKhaiThue). Bản thử nghiệm: mở bằng HTKK hoặc tải lên thuedientu.gdt.gov.vn để kiểm tra trước khi ký nộp.</p></div>`);
+  $('#tk_k').onchange = e => { TK.kind = e.target.value; route(); };
+  $('#tk_m').onchange = e => { if (e.target.value) { TK.month = e.target.value; route(); } };
+  $('#tk_l').onchange = e => { TK.lan = +e.target.value; route(); };
+  $('#tk_c').onchange = e => { TK.cqt = e.target.value.trim(); route(); };
+  if ($('#tk_r')) $('#tk_r').onclick = () => { TK.ov = {}; route(); };
+  $$('[data-ct]').forEach(el => el.onchange = () => { TK.ov[el.dataset.ct] = Math.round(+el.value.replace(/[^\d-]/g, '') || 0); route(); });
+  $$('tr[data-id]').forEach(x => x.onclick = () => location.hash = '#/voucher/' + x.dataset.id);
 });
 
 // ---------------- Rà soát sai sót ----------------
