@@ -17,6 +17,6 @@ tok = root & "\data\tunnel-token.txt"
 If fs.FileExists(exe) And fs.FileExists(tok) Then
   If sh.Run("cmd /c tasklist /fi ""imagename eq cloudflared.exe"" | find /i ""cloudflared.exe"" >nul", 0, True) <> 0 Then
     t = Trim(Replace(Replace(fs.OpenTextFile(tok).ReadAll, vbCr, ""), vbLf, ""))
-    If Len(t) > 20 Then sh.Run "cmd /c """"" & exe & """ tunnel --no-autoupdate run --token " & t & " >> data\tunnel.log 2>&1""", 0, False
+    If Len(t) > 20 Then sh.Run "cmd /c """"" & exe & """ tunnel --no-autoupdate run --url http://localhost:3000 --token " & t & " >> data\tunnel.log 2>&1""", 0, False
   End If
 End If
