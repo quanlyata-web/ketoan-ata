@@ -20,7 +20,20 @@ app.use((req, res, next) => {
 });
 app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
-app.use(express.static(path.join(__dirname, 'public')));
+// Trang chính: luôn tải mới (no-store) và gắn phiên bản vào app.js/style.css theo thời điểm sửa file,
+// để sau mỗi lần cập nhật (git pull) trình duyệt và Cloudflare lấy ngay bản mới, không cần Ctrl+F5.
+const PUB = path.join(__dirname, 'public');
+const fs = require('fs');
+const assetVer = () => ['app.js', 'style.css', 'logo.png'].map(f => { try { return Math.floor(fs.statSync(path.join(PUB, f)).mtimeMs).toString(36); } catch { return '0'; } }).join('');
+function sendIndex(req, res) {
+  const v = assetVer();
+  const html = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8').replace(/(\/(?:app\.js|style\.css|logo\.png))"/g, `$1?v=${v}"`);
+  res.set('Cache-Control', 'no-store').type('html').send(html);
+}
+app.get(['/', '/index.html'], sendIndex);
+app.use(express.static(PUB, { index: false, setHeaders: (res, file) => {
+  if (/\.(js|css)$/.test(file)) res.set('Cache-Control', 'no-cache');
+} }));
 
 // ---------- Mật khẩu & phiên ----------
 function hash(pw) { const salt = crypto.randomBytes(16).toString('hex'); return salt + ':' + crypto.scryptSync(pw, salt, 64).toString('hex'); }
@@ -455,7 +468,7 @@ co.get('/reports/:key', wrap(req => R.run(cid(req), req.params.key, req.query)))
 co.get('/dashboard', wrap(req => R.dashboard(cid(req), req.query.from, req.query.to)));
 co.get('/audit', managerOnly, wrap(req => db.prepare('SELECT a.*, u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id WHERE company_id=? ORDER BY a.id DESC LIMIT 300').all(cid(req))));
 
-app.get(/^\/(?!api).*/, (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
+app.get(/^\/(?!api).*/, sendIndex);
 
 const PORT = process.env.PORT || 3000, HOST = process.env.HOST || '0.0.0.0';
 if (require.main === module) app.listen(PORT, HOST, () => {
