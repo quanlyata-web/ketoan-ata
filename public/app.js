@@ -17,12 +17,13 @@ async function api(method, url, body) {
   const r = await fetch('/api' + url, { method, headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && url !== '/login') { S.me = null; location.hash = '#/login'; throw new Error(j.error || 'Hết phiên đăng nhập'); }
-  if (!r.ok) throw new Error(j.error || 'Lỗi máy chủ');
+  if (!r.ok) throw Object.assign(new Error(j.error || 'Lỗi máy chủ'), { errors: j.errors });
   return j;
 }
 const C = u => `/c/${S.cid}${u}`;
 const opts = (list, val, lab, sel, blank) => (blank !== undefined ? `<option value="">${esc(blank)}</option>` : '') + list.map(x => `<option value="${esc(x[val])}" ${String(x[val]) === String(sel ?? '') ? 'selected' : ''}>${esc(typeof lab === 'function' ? lab(x) : x[lab])}</option>`).join('');
-const isTT58 = () => S.meta?.company.regime === 'TT58';
+const isTT58 = () => ['TT58', 'HKD'].includes(S.meta?.company.regime); // chế độ không dùng tài khoản trên giao diện
+const isHKD = () => S.meta?.company.regime === 'HKD';
 const canWrite = () => S.meta && S.meta.role !== 'xem';
 const leafAccounts = () => S.meta.accounts.filter(a => !S.meta.accounts.some(b => b.parent === a.code));
 
@@ -32,6 +33,7 @@ function shell(active, content) {
   const L = (h, t) => `<a href="#${h}" class="${active === h ? 'on' : ''}">${t}</a>`;
   return `<div class="layout"><nav class="side">
     <div class="brand"><img src="/logo.png" alt="ATA"><span>Kế toán ATA<small>Phần mềm kế toán đa chế độ</small></span></div>
+    ${L('/congviec', `Công việc, hạn nộp${S.me.tasks?.overdue ? ` <span class="badge red" title="Việc của anh/chị đã quá hạn">${S.me.tasks.overdue}</span>` : ''}${S.me.tasks?.soon ? ` <span class="badge" title="Đến hạn trong 7 ngày">${S.me.tasks.soon}</span>` : ''}`)}
     ${m ? `${L('/', 'Tổng quan')}
     <div class="grp">Chứng từ</div>
     ${L('/hachtoan/BR', 'Hóa đơn BR')}${L('/hachtoan/MV', 'Hóa đơn MV')}${L('/hachtoan/KHAC', 'Nghiệp vụ khác')}${L('/hachtoan/KC', 'Kết chuyển KQKD')}
@@ -40,7 +42,7 @@ function shell(active, content) {
     ${L('/cat/partners', 'Khách hàng, NCC')}${L('/cat/items', 'Hàng hóa, dịch vụ')}${L('/cat/cash_accounts', 'Quỹ tiền, ngân hàng')}${L('/cat/warehouses', 'Kho')}${L('/cat/cost_objects', 'Đối tượng THCP')}${L('/cat/business_lines', 'Ngành nghề, tỷ lệ thuế')}
     ${tt58 ? '' : L('/accounts', 'Hệ thống tài khoản')}${L('/openings', 'Số dư đầu kỳ')}
     <div class="grp">Tài sản</div>${L('/cat/assets', 'TSCĐ, CCDC, CP trả trước')}${L('/khauhao', 'Khấu hao, phân bổ')}
-    <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}
+    <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tokhai', 'Tờ khai thuế GTGT')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
     ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Đổi mật khẩu')}
   </nav><div class="side-mask" id="sidemask"></div><div><div class="top">
@@ -159,7 +161,8 @@ on(/^\/hachtoan\/?(\w*)$/, async (tab) => {
   page('/hachtoan/KC', `${htTabs('KC')}<div class="toolbar">${periodPicker()}<button id="ref">Xem</button></div>
     <div class="card"><h2 style="margin-top:0">${S.meta.company.regime === 'TT24' ? 'Kết quả hoạt động' : 'Kết quả kinh doanh'} ${tt58 ? 'tạm tính ' : ''}từ ${dvn(Q.from)} đến ${dvn(Q.to)}</h2>
     <table><tr><th>STT</th><th>Chỉ tiêu</th><th>Mã số</th><th>Số tiền</th></tr>${r.data.lines.map(l => tr([[esc(l.stt), 'c'], esc(l.name), [l.code, 'c'], [fmt0(l.value), 'n']], ['20', '60', '03'].includes(l.code) ? 'b' : '')).join('')}</table></div>
-    ${tt58 ? `<div class="card"><p>Doanh nghiệp áp dụng <b>TT 58/2026/TT-BTC</b> không dùng tài khoản kế toán, nên không cần bút toán kết chuyển. Phần mềm tự xác định kết quả kinh doanh và lên Sổ S2b-DNSN, B02-DNSN theo kỳ đã chọn.</p><a class="btn" href="#/report/B02_DNSN">Mở B02-DNSN</a></div>`
+    ${isHKD() ? `<div class="card"><p>Hộ kinh doanh áp dụng <b>TT 152/2025/TT-BTC</b> không dùng tài khoản kế toán, không cần bút toán kết chuyển. Phần mềm tự lên sổ doanh thu, chi phí và thuế phải nộp theo kỳ đã chọn.</p><a class="btn" href="#/reports">Mở sổ kế toán</a></div>`
+    : tt58 ? `<div class="card"><p>Doanh nghiệp áp dụng <b>TT 58/2026/TT-BTC</b> không dùng tài khoản kế toán, nên không cần bút toán kết chuyển. Phần mềm tự xác định kết quả kinh doanh và lên Sổ S2b-DNSN, B02-DNSN theo kỳ đã chọn.</p><a class="btn" href="#/report/B02_DNSN">Mở B02-DNSN</a></div>`
     : `<div class="card"><p class="mut">Bút toán kết chuyển gồm: khấu trừ thuế GTGT (Nợ 33311 / Có 1331), ${['TT99', 'TT200'].includes(S.meta.company.regime) ? 'kết chuyển chi phí sản xuất (TK 621, 622, 623, 627) sang TK 154 theo từng đối tượng THCP, ' : ''}kết chuyển doanh thu, thu nhập, chi phí (TK loại 5, 6, 7, 8) sang TK 911 và kết chuyển lãi/lỗ sang TK 4212. Thực hiện cuối tháng, quý hoặc năm, sau khi đã hạch toán đủ chứng từ và trước khi khóa sổ.</p>
       ${canWrite() ? '<button class="pri" id="kc">Tạo bút toán kết chuyển cho kỳ này</button>' : ''}</div>
       <div class="card"><h2 style="margin-top:0">Các bút toán kết chuyển trong kỳ</h2><table><tr><th>Ngày</th><th>Số CT</th><th>Diễn giải</th><th>Số tiền</th></tr>${kcs.map(v => `<tr class="click" data-id="${v.id}"><td class="c">${dvn(v.date)}</td><td>${esc(v.number)}</td><td>${esc(v.description)}</td><td class="n">${fmt(v.total)}</td></tr>`).join('') || '<tr><td colspan="4" class="c mut">Chưa có bút toán kết chuyển</td></tr>'}</table></div>`}`);
@@ -174,7 +177,7 @@ async function voucherList(type, active, head) {
   const list = await api('GET', C(`/vouchers?type=${type}&from=${Q.from}&to=${Q.to}&q=${encodeURIComponent(q)}`));
   page(active, `${head}
     <div class="toolbar">${periodPicker()}<div><label>Tìm kiếm</label><input id="vq" value="${esc(q)}" placeholder="Số CT, đối tượng, diễn giải"></div><button id="ref">Lọc</button>
-    <span style="flex:1"></span>${canWrite() ? `<a class="btn pri" href="#/voucher/new/${type}">+ Thêm mới</a>` : ''}</div>
+    <span style="flex:1"></span>${canWrite() && ['BAN', 'MUA'].includes(type) ? `<a class="btn" href="#/nhaphd/${type}">Nhập hóa đơn điện tử</a>` : ''}${canWrite() && type === 'KHAC' ? `<a class="btn" href="#/saoke">Nhập sao kê ngân hàng</a>` : ''}${canWrite() ? `<a class="btn pri" href="#/voucher/new/${type}">+ Thêm mới</a>` : ''}</div>
     <div class="card"><table><tr><th>Ngày</th><th>Số CT</th>${['BAN', 'MUA'].includes(type) ? '<th>Số HĐ</th>' : ''}<th>Đối tượng</th><th>Diễn giải</th><th>Số tiền</th>${['BAN', 'MUA'].includes(type) ? '<th>Thuế GTGT</th>' : ''}<th>Người lập</th></tr>
     ${list.map(v => `<tr class="click" data-id="${v.id}"><td class="c">${dvn(v.date)}</td><td>${esc(v.number)}</td>${['BAN', 'MUA'].includes(type) ? `<td>${esc(v.invoice_no || (v.has_invoice ? '' : 'Bảng kê'))}</td>` : ''}<td>${esc(v.partner_name || '')}</td><td>${esc(v.description)}</td><td class="n">${fmt(v.total)}</td>${['BAN', 'MUA'].includes(type) ? `<td class="n">${fmt(v.vat_total)}</td>` : ''}<td>${esc(v.created_by_name || '')}</td></tr>`).join('') || '<tr><td colspan="8" class="c mut">Chưa có chứng từ trong kỳ</td></tr>'}
     <tr class="b"><td colspan="${['BAN', 'MUA'].includes(type) ? 5 : 4}">Tổng cộng (${list.length} chứng từ)</td><td class="n">${fmt(list.reduce((s, v) => s + v.total, 0))}</td>${['BAN', 'MUA'].includes(type) ? `<td class="n">${fmt(list.reduce((s, v) => s + v.vat_total, 0))}</td>` : ''}<td></td></tr></table></div>`);
@@ -351,7 +354,8 @@ on(/^\/cat\/(\w+)$/, async (t) => {
     : `<input id="e_${c[0]}" value="${esc(c[2] === 'num' ? (x[c[0]] ?? '') : x[c[0]])}">`;
   page('/cat/' + t, `<h1>${cfg.title}</h1>${cfg.note ? `<p class="mut">${cfg.note}</p>` : ''}
     <div class="card" id="edit" style="display:none"></div>
-    <div class="toolbar">${canWrite() ? '<button class="pri" id="add">+ Thêm mới</button>' : ''}<div><input id="flt" placeholder="Lọc nhanh..."></div></div>
+    <div class="card" id="imp" style="display:none"></div>
+    <div class="toolbar">${canWrite() ? `<button class="pri" id="add">+ Thêm mới</button>${['partners', 'items'].includes(t) ? '<button id="impb">Nhập từ Excel</button>' : ''}` : ''}<div><input id="flt" placeholder="Lọc nhanh..."></div></div>
     <div class="card"><table id="tbl"><tr>${cfg.cols.map(c => `<th>${c[1]}</th>`).join('')}</tr>${list.map(x => `<tr class="click" data-id="${x.id}">${cfg.cols.map(c => `<td class="${c[2] === 'num' ? 'n' : c[2] === 'bool' ? 'c' : ''}">${show(c, x)}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="9" class="c mut">Chưa có dữ liệu</td></tr>`}</table></div>`);
   const edit = (x) => {
     const el = $('#edit'); el.style.display = '';
@@ -365,6 +369,7 @@ on(/^\/cat\/(\w+)$/, async (t) => {
     if ($('#dl')) $('#dl').onclick = async () => { if (!confirm('Xóa?')) return; try { await api('DELETE', C(`/${t}/${x.id}`)); await loadMeta(); route(); } catch (e) { toast(e.message, true); } };
     el.scrollIntoView();
   };
+  if ($('#impb')) $('#impb').onclick = () => importBox($('#imp'), { target: t });
   if ($('#add')) $('#add').onclick = () => edit(t === 'partners' ? { is_customer: 1 } : t === 'items' ? { vat_rate: 10 } : t === 'assets' ? { kind: 'TS', method: 'M' } : {});
   $$('#tbl tr[data-id]').forEach(tr => tr.onclick = () => edit(list.find(x => x.id == tr.dataset.id)));
   $('#flt').oninput = e => { const s = e.target.value.toLowerCase(); $$('#tbl tr[data-id]').forEach(tr => tr.style.display = tr.textContent.toLowerCase().includes(s) ? '' : 'none'); };
@@ -394,6 +399,7 @@ on(/^\/openings$/, async () => {
   const tt58 = isTT58();
   const otherAccs = c => !/^(111|112|131|331|15)/.test(c) && !/^[5-9]/.test(c);
   page('/openings', `<h1>Số dư đầu kỳ (ngày bắt đầu: ${dvn(m.company.start_date)})</h1>
+    ${canWrite() ? '<div class="toolbar"><button id="impb">Nhập số dư từ Excel</button></div><div class="card" id="imp" style="display:none"></div>' : ''}
     <p class="mut">Nhập số dư tại thời điểm bắt đầu sử dụng phần mềm. DN chuyển từ TT 132/2018 sang TT 58/2026 dùng số dư cuối năm 2026 trên sổ cũ.${tt58 ? ' Với TT58, "Khoản mục" tương ứng với các chỉ tiêu trên Báo cáo tình hình tài chính B01-DNSN.' : ''}</p>
     <div class="card"><h2 style="margin-top:0">1. Tiền</h2><table><tr><th>Quỹ / tài khoản</th><th>Số dư</th></tr>${cash.map(x => `<tr><td>${esc(x.c.name)}</td><td class="n"><input class="oc" data-id="${x.c.id}" value="${fmt(x.amt)}" style="text-align:right"></td></tr>`).join('')}</table></div>
     <div class="card"><h2 style="margin-top:0">2. Công nợ phải thu, phải trả</h2><table id="tp"></table><button id="ap">+ Dòng</button></div>
@@ -424,6 +430,7 @@ on(/^\/openings$/, async () => {
     $$('.oc').forEach(e => e.onchange = check);
   }
   drawP(); drawS(); drawO(); check();
+  if ($('#impb')) $('#impb').onclick = () => importBox($('#imp'), { target: 'openings' });
   $('#ap').onclick = () => { pRows.push({ account: '131', side: 'D' }); drawP(); };
   $('#as').onclick = () => { sRows.push({}); drawS(); };
   $('#ao').onclick = () => { oRows.push(tt58 ? { account: '4111', side: 'C' } : { side: 'D' }); drawO(); };
@@ -436,7 +443,7 @@ on(/^\/openings$/, async () => {
 // ---------------- Sổ sách, báo cáo ----------------
 on(/^\/reports$/, async () => {
   if (needCompany()) return;
-  page('/reports', `<h1>Sổ kế toán và báo cáo tài chính</h1><p class="mut">Chế độ: ${esc(S.meta.regime.name)}${isTT58() ? ` · Nhóm ${S.meta.company.tt58_group} (${['', 'GTGT và TNDN theo tỷ lệ % doanh thu', 'GTGT theo tỷ lệ %, TNDN theo thu nhập tính thuế', 'GTGT khấu trừ, TNDN theo tỷ lệ % doanh thu', 'GTGT khấu trừ, TNDN theo thu nhập tính thuế'][S.meta.company.tt58_group]})` : ''}</p>
+  page('/reports', `<h1>Sổ kế toán và báo cáo tài chính</h1><p class="mut">Chế độ: ${esc(S.meta.regime.name)}${isHKD() ? ' · ' + esc(HKDG[S.meta.company.tt58_group] || '') : isTT58() ? ` · Nhóm ${S.meta.company.tt58_group} (${['', 'GTGT và TNDN theo tỷ lệ % doanh thu', 'GTGT theo tỷ lệ %, TNDN theo thu nhập tính thuế', 'GTGT khấu trừ, TNDN theo tỷ lệ % doanh thu', 'GTGT khấu trừ, TNDN theo thu nhập tính thuế'][S.meta.company.tt58_group]})` : ''}</p>
     <div class="card"><table><tr><th>Mẫu sổ / báo cáo</th><th style="width:140px">Tình trạng</th></tr>${S.meta.books.map(b => `<tr class="click" data-k="${b.key}"><td>${esc(b.name)}</td><td class="c">${b.required ? '<span class="tag req">Bắt buộc</span>' : '<span class="tag">Tự chọn</span>'}</td></tr>`).join('')}</table></div>`);
   $$('tr[data-k]').forEach(tr => tr.onclick = () => location.hash = '#/report/' + tr.dataset.k);
 });
@@ -452,13 +459,13 @@ on(/^\/report\/(\w+)$/, async (key) => {
   const extra = key === 'SOCAI' ? `<div><label>Tài khoản</label><select id="racc">${S.meta.accounts.map(a => `<option value="${a.code}" ${a.code === (RQ.account || '111') ? 'selected' : ''}>${a.code} – ${esc(a.name)}</option>`).join('')}</select></div>`
     : key === 'THCN' ? `<div><label>Tài khoản</label><select id="racc2"><option value="">Tất cả TK công nợ</option>${S.meta.accounts.filter(a => /^(13[1-8]|141|33[1-8])/.test(a.code)).map(a => `<option value="${a.code}" ${a.code === RQ.acc ? 'selected' : ''}>${a.code} – ${esc(a.name)}</option>`).join('')}</select></div>`
     : key === 'THTK' ? `<div><label>Kho</label><select id="rwh">${opts(S.meta.whs, 'id', 'name', RQ.wh_id, 'Tất cả')}</select></div>`
-    : ['S2c', 'KHO'].includes(key) ? `<div><label>Mặt hàng</label><select id="ritem">${opts(S.meta.items.filter(i => i.kind !== 'DV'), 'id', i => `${i.code} – ${i.name}`, RQ.item_id, 'Tất cả')}</select></div><div><label>Kho</label><select id="rwh">${opts(S.meta.whs, 'id', 'name', RQ.wh_id, 'Tất cả')}</select></div>` : '';
+    : ['S2c', 'KHO', 'H2d'].includes(key) ? `<div><label>Mặt hàng</label><select id="ritem">${opts(S.meta.items.filter(i => i.kind !== 'DV'), 'id', i => `${i.code} – ${i.name}`, RQ.item_id, 'Tất cả')}</select></div><div><label>Kho</label><select id="rwh">${opts(S.meta.whs, 'id', 'name', RQ.wh_id, 'Tất cả')}</select></div>` : '';
   page('/reports', `<div class="toolbar">${periodPicker()}${extra}<button id="ref" class="pri">Xem</button><button id="prn">In</button><button id="xls">Xuất Excel</button><a class="btn" href="#/reports">Danh sách sổ</a></div>
     <div class="card" id="rpt">
-      <div class="print-head"><div><b>Đơn vị:</b> ${esc(co.name)}<br><b>Địa chỉ:</b> ${esc(co.address || '')}<br><b>MST:</b> ${esc(co.tax_code || '')}</div><div style="text-align:right">${code ? `<b>Mẫu số ${esc(code)}</b><br>` : ''}<i>(Kèm theo ${({ TT58: 'Thông tư số 58/2026/TT-BTC ngày 25/5/2026', TT133: 'Thông tư số 133/2016/TT-BTC ngày 26/8/2016', TT99: 'Thông tư số 99/2025/TT-BTC ngày 27/10/2025', TT200: 'Thông tư số 200/2014/TT-BTC ngày 22/12/2014', TT24: 'Thông tư số 24/2024/TT-BTC ngày 17/4/2024' })[co.regime] || ''} của Bộ Tài chính)</i></div></div>
+      <div class="print-head"><div><b>${co.regime === 'HKD' ? 'HỘ, CÁ NHÂN KINH DOANH' : 'Đơn vị'}:</b> ${esc(co.name)}<br><b>Địa chỉ:</b> ${esc(co.address || '')}<br><b>MST:</b> ${esc(co.tax_code || '')}</div><div style="text-align:right">${code ? `<b>Mẫu số ${esc(code)}</b><br>` : ''}<i>(Kèm theo ${({ HKD: 'Thông tư số 152/2025/TT-BTC ngày 31/12/2025', TT58: 'Thông tư số 58/2026/TT-BTC ngày 25/5/2026', TT133: 'Thông tư số 133/2016/TT-BTC ngày 26/8/2016', TT99: 'Thông tư số 99/2025/TT-BTC ngày 27/10/2025', TT200: 'Thông tư số 200/2014/TT-BTC ngày 22/12/2014', TT24: 'Thông tư số 24/2024/TT-BTC ngày 17/4/2024' })[co.regime] || ''} của Bộ Tài chính)</i></div></div>
       <div class="rpt-title"><h2>${esc(rest.join(' ') || code)}</h2><div>${key.startsWith('B01') ? `Tại ngày ${dvn(Q.to)}` : `Từ ngày ${dvn(Q.from)} đến ngày ${dvn(Q.to)}`}</div><div class="mut">Đơn vị tính: đồng</div></div>
       ${renderReport(key, r.data, prev?.data)}
-      <div class="signs"><div><b>NGƯỜI LẬP BIỂU</b><br><i>(Ký, họ tên)</i></div><div><b>${co.regime === 'TT58' ? 'NGƯỜI PHỤ TRÁCH KẾ TOÁN' : 'KẾ TOÁN TRƯỞNG'}</b><br><i>(Ký, họ tên)</i><br><br><br><br>${esc(co.chief_accountant || '')}</div><div>Ngày ... tháng ... năm ...<br><b>${co.regime === 'TT24' ? 'THỦ TRƯỞNG ĐƠN VỊ' : 'NGƯỜI ĐẠI DIỆN THEO PHÁP LUẬT'}</b><br><i>(Ký, họ tên, đóng dấu)</i><br><br><br>${esc(co.legal_rep || '')}</div></div>
+      <div class="signs"><div><b>NGƯỜI LẬP BIỂU</b><br><i>(Ký, họ tên)</i></div><div><b>${co.regime === 'TT58' ? 'NGƯỜI PHỤ TRÁCH KẾ TOÁN' : 'KẾ TOÁN TRƯỞNG'}</b><br><i>(Ký, họ tên)</i><br><br><br><br>${esc(co.chief_accountant || '')}</div><div>Ngày ... tháng ... năm ...<br><b>${co.regime === 'TT24' ? 'THỦ TRƯỞNG ĐƠN VỊ' : co.regime === 'HKD' ? 'NGƯỜI ĐẠI DIỆN HỘ KINH DOANH / CÁ NHÂN KINH DOANH' : 'NGƯỜI ĐẠI DIỆN THEO PHÁP LUẬT'}</b><br><i>(Ký, họ tên, đóng dấu)</i><br><br><br>${esc(co.legal_rep || '')}</div></div>
     </div>`);
   bindPeriod(() => route());
   if ($('#racc')) $('#racc').onchange = e => RQ.account = e.target.value;
@@ -476,6 +483,28 @@ const tr = (cells, cls = '') => `<tr class="${cls}">${cells.map(c => Array.isArr
 const N = v => [fmt(v), 'n'];
 function renderReport(key, d, prev) {
   const doc = (rows) => rows.map(x => tr([esc(x.so), [dvn(x.ngay), 'c'], esc(x.dien_giai), N(x.so_tien)])).join('');
+  if (key === 'H2d') key = 'S2c'; if (key === 'H2e') key = 'S2d';
+  if (key === 'H1a') {
+    let h = `<table><tr><th>Ngày tháng</th><th>Diễn giải</th><th>Số tiền</th></tr><tr><th>A</th><th>B</th><th>1</th></tr>`;
+    for (const g of d.groups) h += g.rows.map(x => tr([[dvn(x.ngay), 'c'], esc(x.dien_giai) + (x.so ? ` <span class="mut">(${esc(x.so)})</span>` : ''), N(x.so_tien)])).join('');
+    return h + tr([['Tổng cộng', '', 2], N(d.total)], 'b') + '</table>';
+  }
+  if (['H2a', 'H2b'].includes(key)) {
+    let h = `<table><tr><th colspan="2">Chứng từ</th><th rowspan="2">Diễn giải</th><th rowspan="2">Số tiền</th></tr><tr><th>Số hiệu</th><th>Ngày, tháng</th></tr><tr><th>A</th><th>B</th><th>C</th><th>1</th></tr>`;
+    d.groups.forEach((g, i) => { h += tr([[`<b>${i + 1}. Ngành nghề: ${esc(g.name)}</b>`, '', 4]]) + doc(g.rows) + tr([[`Tổng cộng (${i + 1})`, '', 3], N(g.total)], 'sub') + tr([[`Thuế GTGT (tỷ lệ ${g.vat_pct}%)`, '', 3], N(g.vat)]) + (key === 'H2a' ? tr([[`Thuế TNCN theo tỷ lệ ${g.cit_pct}% (chưa trừ mức 500 triệu đồng)`, "", 3], N(g.cit)]) : ''); });
+    h += tr([['Tổng số thuế GTGT phải nộp', '', 3], N(d.vat)], 'b');
+    if (key === 'H2a') h += tr([['Tổng số thuế TNCN phải nộp (sau khi trừ doanh thu 500 triệu đồng/năm không phải nộp thuế)', '', 3], N(d.cit)], 'b');
+    return h + '</table>';
+  }
+  if (key === 'H2c') {
+    let h = `<table><tr><th colspan="2">Chứng từ</th><th rowspan="2">Diễn giải</th><th rowspan="2">Số tiền</th></tr><tr><th>Số hiệu</th><th>Ngày, tháng</th></tr><tr><th>A</th><th>B</th><th>C</th><th>1</th></tr>`;
+    h += tr([['<b>1. Doanh thu bán hàng hóa, dịch vụ</b>', '', 4]]) + doc(d.thu_nhap) + tr([['Cộng doanh thu (1)', '', 3], N(d.tong_thu_nhap)], 'sub');
+    h += tr([['<b>2. Chi phí hợp lý</b>', '', 4]]);
+    for (const g of d.chi_phi) h += tr([[`${g.key}) ${esc(g.name)}`, '', 4]]) + doc(g.rows) + (g.rows.length ? tr([['Cộng', '', 3], N(g.total)], 'sub') : '');
+    h += tr([['Cộng chi phí hợp lý (2)', '', 3], N(d.tong_chi_phi)], 'b') + tr([['3. Chênh lệch (3) = (1) - (2)', '', 3], N(d.chenh_lech)], 'b');
+    h += tr([[`4. Thuế TNCN phải nộp (4) = (3) × ${d.thue_suat}%`, '', 3], N(d.thue_tncn)], 'b');
+    return h + '</table>';
+  }
   if (['S1', 'S2a', 'S3a'].includes(key)) {
     let h = `<table><tr><th colspan="2">Chứng từ</th><th rowspan="2">Diễn giải</th><th rowspan="2">Số tiền</th></tr><tr><th>Số hiệu</th><th>Ngày, tháng</th></tr><tr><th>A</th><th>B</th><th>C</th><th>1</th></tr>`;
     for (const g of d.groups) h += tr([[`<b>${esc(g.name)}</b> ${key !== 'S3a' ? `– tỷ lệ GTGT ${g.vat_pct}%` : ''}${key !== 'S2a' ? ` – tỷ lệ TNDN ${g.cit_pct}%` : ''}`, '', 4]]) + doc(g.rows) + tr([['', '', 3], N(g.total)].map((x, i) => i === 0 ? ['Tổng cộng', '', 3] : x), 'sub');
@@ -576,23 +605,330 @@ function renderReport(key, d, prev) {
 
 // ---------------- Thông tin DN, khóa sổ ----------------
 const TT58G = ['', 'Nhóm 1: GTGT và TNDN theo tỷ lệ % doanh thu', 'Nhóm 2: GTGT theo tỷ lệ %, TNDN theo thu nhập tính thuế', 'Nhóm 3: GTGT khấu trừ, TNDN theo tỷ lệ % doanh thu', 'Nhóm 4: GTGT khấu trừ, TNDN theo thu nhập tính thuế'];
-function companyForm(c) {
+// ---------------- Nhập dữ liệu từ file (dùng chung) ----------------
+const readFileB64 = f => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = () => no(new Error('Không đọc được file')); r.readAsDataURL(f); });
+const KIND_VI = { partners: 'Khách hàng, NCC', items: 'Hàng hóa, dịch vụ', openings: 'Số dư đầu kỳ' };
+const errTable = errs => errs?.length ? `<h3 style="color:var(--err)">Dòng lỗi (${errs.length}) – sửa trong file rồi chọn lại</h3><table><tr><th>Sheet</th><th>Dòng</th><th>Lỗi</th></tr>${errs.slice(0, 200).map(e => tr([esc(e.sheet), [e.row, 'c'], esc(e.msg)])).join('')}</table>` : '';
+// Hộp nhập Excel danh mục / số dư: chọn file -> xem trước -> ghi
+function importBox(el, { target, onDone }) {
+  el.style.display = '';
+  el.innerHTML = `<h2 style="margin-top:0">Nhập từ Excel</h2>
+    <p class="mut">Dùng <a href="/api${C('/import/template')}">file mẫu (.xlsx)</a> hoặc file danh mục xuất từ phần mềm khác (MISA...). File có thể gồm nhiều sheet: Khách hàng – NCC, Hàng hóa – dịch vụ, Số dư đầu kỳ. Phần mềm hiện bản xem trước trước khi ghi.</p>
+    <div class="row"><div class="w2"><input type="file" id="im_f" accept=".xlsx"></div><button id="im_x">Đóng</button></div><div id="im_r"></div>`;
+  let b64 = null, name = '';
+  $('#im_x').onclick = () => { el.style.display = 'none'; };
+  $('#im_f').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return; name = f.name; b64 = await readFileB64(f);
+    $('#im_r').innerHTML = '<p class="mut">Đang đọc file...</p>';
+    try {
+      const r = await api('POST', C('/import/catalog'), { file: b64, target, name });
+      const hasOpen = r.report.some(x => x.kind === 'openings' && x.add);
+      $('#im_r').innerHTML = `<table style="margin-top:10px"><tr><th>Sheet</th><th>Loại dữ liệu</th><th class="n">Số dòng</th><th class="n">Thêm mới</th><th class="n">Cập nhật</th><th>Ví dụ</th></tr>${r.report.map(x => tr([esc(x.sheet), KIND_VI[x.kind], [x.rows, 'n'], [x.add, 'n'], [x.update || '', 'n'], x.kind === 'openings' ? `Tổng Dư Nợ ${fmt0(x.debit)} · Dư Có ${fmt0(x.credit)} ${Math.round(x.debit - x.credit) ? `<span class="tag warn">Lệch ${fmt0(x.debit - x.credit)}</span>` : '<span class="tag req">Cân đối</span>'}` : esc(x.sample.join('; '))])).join('')}</table>
+        ${hasOpen ? '<p class="tag warn" style="margin-top:8px">Nhập sheet số dư sẽ thay toàn bộ số dư đầu kỳ hiện có.</p>' : ''}${errTable(r.errors)}
+        ${r.errors.length ? '' : `<button class="pri" id="im_ok" style="margin-top:10px">Ghi dữ liệu vào phần mềm</button>`}`;
+      if ($('#im_ok')) $('#im_ok').onclick = async () => {
+        if (hasOpen && !confirm('Thay toàn bộ số dư đầu kỳ bằng số liệu trong file?')) return;
+        try { await api('POST', C('/import/catalog'), { file: b64, target, name, apply: true, has_openings: hasOpen }); toast('Đã nhập dữ liệu từ Excel'); await loadMeta(); onDone ? onDone() : route(); } catch (e) { toast(e.message, true); $('#im_r').insertAdjacentHTML('beforeend', errTable(e.errors)); }
+      };
+    } catch (e2) { $('#im_r').innerHTML = `<p class="tag warn">${esc(e2.message)}</p>${errTable(e2.errors)}`; }
+  };
+}
+
+// ---------------- Nhập hóa đơn điện tử ----------------
+on(/^\/nhaphd\/(BAN|MUA)$/, async (T) => {
+  if (needCompany()) return;
+  const m = S.meta, tt58 = isTT58(), showBL = m.company.regime === 'TT58' && m.company.vat_method === 'TT';
+  const tab = T === 'BAN' ? 'BR' : 'MV';
+  page('/hachtoan/' + tab, `${htTabs(tab)}<h2>Nhập hóa đơn điện tử ${T === 'BAN' ? 'bán ra' : 'mua vào'}</h2>
+    <div class="card"><p class="mut" style="margin-top:0">Chọn một hoặc nhiều file: <b>XML hóa đơn</b> (hoặc file <b>.zip</b> chứa nhiều XML) tải từ hoadondientu.gdt.gov.vn hay email người bán, hoặc <b>Excel danh sách hóa đơn</b> xuất từ cổng (chỉ có số tổng, không có chi tiết hàng hóa: nên dùng XML khi cần theo dõi kho). Phần mềm tự nhận hóa đơn bán ra hay mua vào theo MST của DN (${esc(m.company.tax_code || 'chưa khai MST')}), báo hóa đơn trùng, bị hủy, bị thay thế; tự thêm khách hàng, NCC, hàng hóa mới; ghi nhớ cách hạch toán từng mặt hàng cho lần sau.</p>
+    <div class="row"><div class="w2"><label>File hóa đơn</label><input type="file" id="hf" multiple accept=".xml,.zip,.xlsx"></div>
+    <div><label>Thanh toán</label><select id="hpay"><option value="">Ghi nợ (chưa thanh toán)</option>${opts(m.cash, 'id', 'name', '')}</select></div></div></div>
+    <div id="hres"></div>`);
+  let files = [], A = null;
+  const draw = () => {
+    const pre = (x, f) => (x.sug && x.sug[f] != null) ? x.sug[f] : '';
+    const stockItems = m.items.filter(i => i.kind !== 'DV');
+    const modeOpts = g => (g.dir === 'BAN' ? [['item', 'Mã hàng đã có'], ['new', 'Tạo mã hàng mới'], ['none', 'Không gắn mã hàng']] : [['stock', 'Nhập kho (hàng hóa, vật tư)'], ['expense', 'Chi phí'], ['asset', 'TSCĐ, CCDC, CP trả trước']]).map(([k, n]) => `<option value="${k}" ${g.sug.mode === k ? 'selected' : ''}>${n}</option>`).join('');
+    const detail = g => {
+      const sg = g.sug, k = esc(g.key);
+      if (g.dir === 'BAN') return (sg.mode === 'item' ? `<select data-g="${k}" data-f="item_id">${opts(m.items, 'id', i => `${i.code} – ${i.name}`, sg.item_id, '— Chọn —')}</select>` : sg.mode === 'new' ? `<select data-g="${k}" data-f="kind">${[['HH', 'Hàng hóa'], ['TP', 'Thành phẩm'], ['DV', 'Dịch vụ']].map(([a, b]) => `<option value="${a}" ${sg.kind === a ? 'selected' : ''}>${b}</option>`).join('')}</select>` : '')
+        + (showBL ? `<select data-g="${k}" data-f="bl_id" title="Ngành nghề (tỷ lệ % thuế)">${opts(m.lines, 'id', l => `${l.name} (${l.vat_pct}%)`, sg.bl_id, '— Ngành nghề —')}</select>` : '');
+      if (sg.mode === 'stock') return `<select data-g="${k}" data-f="item_id">${opts(stockItems, 'id', i => `${i.code} – ${i.name}`, sg.item_id, '— Tạo mã hàng mới —')}</select>${sg.item_id ? '' : `<select data-g="${k}" data-f="kind">${[['HH', 'Hàng hóa'], ['VL', 'Nguyên vật liệu'], ['DC', 'Công cụ dụng cụ'], ['TP', 'Thành phẩm']].map(([a, b]) => `<option value="${a}" ${sg.kind === a ? 'selected' : ''}>${b}</option>`).join('')}</select>`}`;
+      if (sg.mode === 'asset') return `<input data-g="${k}" data-f="account" list="dlacc" value="${esc(sg.account || '2111')}" style="width:80px" title="2111 TSCĐ hữu hình, 242 CCDC / chi phí trả trước"><input data-g="${k}" data-f="months" value="${esc(sg.months || '')}" placeholder="số tháng" style="width:80px">`;
+      return `${tt58 ? '' : `<input data-g="${k}" data-f="account" list="dlacc" value="${esc(sg.account || m.map.admin_exp)}" style="width:80px">`}<select data-g="${k}" data-f="cp_group" title="Nhóm chi phí S2b">${opts(Object.entries(m.cp_groups).map(([a, b]) => ({ a, b: a + ') ' + b })), 'a', 'b', sg.cp_group, '— Nhóm CP —')}</select>`;
+    };
+    const ST = { new: '<span class="tag req">Mới</span>', dup: '<span class="tag">Đã có</span>', skip: '<span class="tag warn">Bỏ qua</span>', error: '<span class="tag warn">Lỗi</span>' };
+    const nNew = A.invoices.filter(i => i.status === 'new').length;
+    $('#hres').innerHTML = `<datalist id="dlacc">${leafAccounts().map(a => `<option value="${a.code}">${esc(a.name)}</option>`).join('')}</datalist>
+      ${A.bad.length ? `<div class="card"><b style="color:var(--err)">File không đọc được</b><ul>${A.bad.map(b => `<li>${esc(b.file)}: ${esc(b.msg)}</li>`).join('')}</ul></div>` : ''}
+      ${A.groups.length ? `<div class="card"><h2 style="margin-top:0">1. Cách hạch toán từng mặt hàng (${A.groups.length})</h2><p class="mut">Dòng có nhãn "đã nhớ" lấy theo lần nhập trước. Lựa chọn hôm nay được ghi nhớ cho lần sau.</p>
+      <table class="lines"><tr>${T === 'MUA' ? '<th>Nhà cung cấp</th>' : ''}<th>Tên hàng hóa, dịch vụ trên hóa đơn</th><th>ĐVT</th><th class="n">Số dòng</th><th class="n">Giá trị</th><th>Hạch toán</th><th>Chi tiết</th></tr>
+      ${A.groups.map(g => `<tr>${T === 'MUA' ? `<td style="padding:6px 8px">${esc(g.partner)}<br><small class="mut">${esc(g.tax)}</small></td>` : ''}<td style="padding:6px 8px">${esc(g.name)}${g.sug.learned ? ' <span class="tag">đã nhớ</span>' : ''}</td><td style="padding:6px 8px">${esc(g.unit || '')}</td><td class="n">${g.count}</td><td class="n">${fmt(g.amount)}</td><td><select data-g="${esc(g.key)}" data-f="mode">${modeOpts(g)}</select></td><td style="white-space:nowrap">${detail(g)}</td></tr>`).join('')}</table></div>` : ''}
+      <div class="card"><h2 style="margin-top:0">${A.groups.length ? '2. ' : ''}Hóa đơn trong file (${A.invoices.length}, mới ${nNew})</h2>
+      <table><tr><th><input type="checkbox" id="hall" checked></th><th>Ngày</th><th>Ký hiệu</th><th>Số HĐ</th><th>${T === 'BAN' ? 'Người mua' : 'Người bán'}</th><th class="n">Tiền hàng</th><th class="n">Thuế GTGT</th><th>Tình trạng</th></tr>
+      ${A.invoices.map(o => `<tr><td>${o.status === 'new' ? `<input type="checkbox" data-sel="${o.i}" checked>` : ''}</td><td class="c">${dvn(o.date)}</td><td>${esc(o.series)}</td><td>${esc(o.number)}</td><td>${esc(o.partner?.name || '')}<br><small class="mut">${esc(o.partner?.tax || '')}</small></td><td class="n">${fmt(o.total)}</td><td class="n">${fmt(o.vat)}</td><td>${ST[o.status]}${o.dir && o.dir !== T ? ` <span class="tag">${o.dir === 'BAN' ? 'Bán ra' : 'Mua vào'}</span>` : ''}${o.msg ? `<br><small class="mut">${esc(o.msg)}</small>` : ''}</td></tr>`).join('')}</table>
+      ${nNew ? `<button class="pri" id="hok" style="margin-top:12px">Ghi chứng từ cho các hóa đơn đã chọn</button>` : ''}</div>`;
+    $$('[data-g]').forEach(el => el.onchange = () => {
+      const g = A.groups.find(x => x.key === el.dataset.g), f = el.dataset.f;
+      g.sug = { ...g.sug, [f]: ['item_id', 'bl_id', 'months'].includes(f) ? (+el.value || null) : el.value, learned: false };
+      if (f === 'mode') { g.sug.item_id = g.sug.mode === 'item' ? g.sug.item_id : null; if (g.sug.mode === 'asset') g.sug.account = '2111'; if (g.sug.mode === 'expense') { g.sug.account = m.map.admin_exp; g.sug.cp_group = g.sug.cp_group || 'd'; } }
+      draw();
+    });
+    if ($('#hall')) $('#hall').onchange = e => $$('[data-sel]').forEach(x => x.checked = e.target.checked);
+    if ($('#hok')) $('#hok').onclick = async () => {
+      const selected = $$('[data-sel]').filter(x => x.checked).map(x => +x.dataset.sel);
+      if (!selected.length) return toast('Chưa chọn hóa đơn nào', true);
+      const bad = A.groups.find(g => g.dir === 'BAN' && g.sug.mode === 'item' && !g.sug.item_id);
+      if (bad) return toast('Chọn mã hàng cho: ' + bad.name, true);
+      $('#hok').disabled = true;
+      try {
+        const maps = Object.fromEntries(A.groups.map(g => [g.key, g.sug]));
+        const r = await api('POST', C('/import/einvoice'), { files, apply: true, selected, maps, dir: T, payment: $('#hpay').value ? { all: $('#hpay').value } : {} });
+        toast(`Đã ghi ${r.created} chứng từ`); await loadMeta(); location.hash = '#/hachtoan/' + tab;
+      } catch (e) { toast(e.message, true); $('#hok').disabled = false; }
+    };
+  };
+  $('#hf').onchange = async e => {
+    const fl = [...e.target.files]; if (!fl.length) return;
+    const total = fl.reduce((a, f) => a + f.size, 0); if (total > 18e6) return toast('Tổng dung lượng file quá lớn (tối đa khoảng 18MB mỗi lần)', true);
+    $('#hres').innerHTML = '<div class="card mut">Đang đọc file...</div>';
+    try { files = await Promise.all(fl.map(async f => ({ name: f.name, data: await readFileB64(f) }))); A = await api('POST', C('/import/einvoice'), { files, dir: T }); draw(); }
+    catch (e2) { $('#hres').innerHTML = `<div class="card"><span class="tag warn">${esc(e2.message)}</span></div>`; }
+  };
+});
+
+// ---------------- Nhập sao kê ngân hàng ----------------
+on(/^\/saoke$/, async () => {
+  if (needCompany()) return;
+  const m = S.meta, tt58 = isTT58(), banks = m.cash.filter(c => c.kind === 'NH');
+  page('/hachtoan/KHAC', `${htTabs('KHAC')}<h2>Nhập sao kê tài khoản ngân hàng</h2>
+    <div class="card"><p class="mut" style="margin-top:0">Tải file sao kê <b>Excel (.xlsx)</b> từ internet banking (Vietcombank, ACB, Techcombank, BIDV, VietinBank, MB, Sacombank...). Phần mềm tự nhận các cột Ngày, Số tiền ghi nợ/ghi có, Nội dung; gợi ý loại giao dịch và khách hàng, nhà cung cấp theo nội dung chuyển khoản; báo dòng đã nhập trước đó. Mỗi dòng được chọn sẽ ghi thành một chứng từ nghiệp vụ khác (báo có / báo nợ).</p>
+    ${banks.length ? `<div class="row"><div><label>Tài khoản ngân hàng</label><select id="bk_a">${opts(banks, 'id', c => `${c.name}${c.bank_no ? ' – ' + c.bank_no : ''}`, banks[0].id)}</select></div><div class="w2"><label>File sao kê (.xlsx)</label><input type="file" id="bk_f" accept=".xlsx"></div></div>`
+    : '<p class="tag warn">Chưa khai báo tài khoản ngân hàng. Vào Danh mục &gt; Quỹ tiền, ngân hàng để thêm (loại Ngân hàng).</p>'}</div><div id="bk_r"></div>`);
+  if (!banks.length) return;
+  let b64 = null, name = '', A = null, dec = {};
+  const draw = () => {
+    const ST = { new: '<span class="tag req">Mới</span>', done: '<span class="tag">Đã nhập</span>', match: '<span class="tag warn">Có thể trùng</span>', error: '<span class="tag warn">Lỗi</span>' };
+    const kindOpts = (o, v) => Object.entries(A.kinds).filter(([, k]) => !k.dir || k.dir === Math.sign(o.amount)).map(([id, k]) => `<option value="${id}" ${id === v ? 'selected' : ''}>${k.name}</option>`).join('');
+    const cur = o => ({ ...o.sug, ...(dec[o.i] || {}) });
+    const nNew = A.rows.filter(o => o.status === 'new' || o.status === 'match').length;
+    const close = A.book_open + A.total_in - A.total_out;
+    $('#bk_r').innerHTML = `<div class="card"><p style="margin:0">Sheet <b>${esc(A.sheet)}</b>: ${A.rows.length} giao dịch từ ${dvn(A.from)}. Tổng tiền vào <b>${fmt0(A.total_in)}</b>, tiền ra <b>${fmt0(A.total_out)}</b>.
+      Số dư trên sổ trước ngày ${dvn(A.from)}: <b>${fmt0(A.book_open)}</b>, số dư sau khi nhập đủ: <b>${fmt0(close)}</b>. Đối chiếu với số dư cuối trên sao kê.</p></div>
+      ${!tt58 ? `<datalist id="dlacc">${leafAccounts().map(a => `<option value="${a.code}">${esc(a.name)}</option>`).join('')}</datalist>` : ''}
+      <div class="card"><table class="lines"><tr><th><input type="checkbox" id="bk_all" checked></th><th>Ngày</th><th>Nội dung</th><th class="n">Tiền vào</th><th class="n">Tiền ra</th><th>Loại giao dịch</th><th>Đối tượng</th>${tt58 ? '' : '<th>TK đối ứng</th>'}<th>Tình trạng</th></tr>
+      ${A.rows.map(o => { const d = cur(o), K = A.kinds[d.kind] || {}, can = o.status === 'new' || o.status === 'match';
+        return `<tr><td>${can ? `<input type="checkbox" data-sel="${o.i}" ${o.status === 'new' ? 'checked' : ''}>` : ''}</td><td class="c" style="white-space:nowrap">${dvn(o.date)}</td><td style="padding:6px 8px;max-width:360px">${esc(o.description)}${o.ref ? `<br><small class="mut">${esc(o.ref)}</small>` : ''}</td>
+        <td class="n">${o.amount > 0 ? fmt(o.amount) : ''}</td><td class="n">${o.amount < 0 ? fmt(-o.amount) : ''}</td>
+        <td>${can ? `<select data-i="${o.i}" data-f="kind">${kindOpts(o, d.kind)}</select>` : ''}</td>
+        <td>${can && K.partner ? `<select data-i="${o.i}" data-f="partner_id">${opts(m.partners, 'id', p => `${p.code} – ${p.name}`, d.partner_id, '— Chọn —')}</select>` : ''}</td>
+        ${tt58 ? '' : `<td>${can && d.kind !== 'bo_qua' ? `<input data-i="${o.i}" data-f="account" list="dlacc" value="${esc(d.account || '')}" placeholder="${esc(K.acc || '')}" title="Để trống: dùng TK ${esc(K.acc || '')}" style="width:80px">` : ''}</td>`}
+        <td>${ST[o.status]}${o.msg ? `<br><small class="mut">${esc(o.msg)}</small>` : ''}</td></tr>`; }).join('')}</table>
+      ${nNew ? `<button class="pri" id="bk_ok" style="margin-top:12px">Ghi chứng từ cho các dòng đã chọn</button>` : ''}</div>`;
+    $$('[data-i]').forEach(el => el.onchange = () => {
+      const i = +el.dataset.i, f = el.dataset.f; dec[i] = { ...(dec[i] || {}), [f]: f === 'partner_id' ? (+el.value || null) : el.value };
+      if (f === 'kind') { dec[i].account = ''; draw(); }
+    });
+    if ($('#bk_all')) $('#bk_all').onchange = e => $$('[data-sel]').forEach(x => x.checked = e.target.checked);
+    if ($('#bk_ok')) $('#bk_ok').onclick = async () => {
+      const selected = $$('[data-sel]').filter(x => x.checked).map(x => +x.dataset.sel);
+      if (!selected.length) return toast('Chưa chọn dòng nào', true);
+      $('#bk_ok').disabled = true;
+      try {
+        const r = await api('POST', C('/import/bank'), { file: b64, name, cash_account_id: $('#bk_a').value, apply: true, selected, decisions: dec });
+        toast(`Đã ghi ${r.created} chứng từ${r.skipped ? `, bỏ qua ${r.skipped} dòng` : ''}`); location.hash = '#/hachtoan/KHAC';
+      } catch (e) { toast(e.message, true); $('#bk_ok').disabled = false; }
+    };
+  };
+  const load = async () => {
+    if (!b64) return; $('#bk_r').innerHTML = '<div class="card mut">Đang đọc file...</div>';
+    try { A = await api('POST', C('/import/bank'), { file: b64, name, cash_account_id: $('#bk_a').value }); dec = {}; draw(); }
+    catch (e) { $('#bk_r').innerHTML = `<div class="card"><span class="tag warn">${esc(e.message)}</span></div>`; }
+  };
+  $('#bk_f').onchange = async e => { const f = e.target.files[0]; if (!f) return; name = f.name; b64 = await readFileB64(f); load(); };
+  $('#bk_a').onchange = load;
+});
+
+// ---------------- Tờ khai thuế GTGT (01/GTGT, 04/GTGT) ----------------
+let TK = { kind: '', month: '', ov: {}, key: '', lan: 0, cqt: '' };
+on(/^\/tokhai$/, async () => {
+  if (needCompany()) return;
+  const m = S.meta, c = m.company;
+  if (!TK.kind) TK.kind = c.vat_period === 'M' ? 'M' : 'Q';
+  if (!TK.month) { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - (TK.kind === 'Q' ? 3 : 1)); TK.month = d.toISOString().slice(0, 7); }
+  const key = `${S.cid}|${TK.kind}|${TK.month}`; if (TK.key !== key) { TK.ov = {}; TK.key = key; }
+  const qs = () => new URLSearchParams({ from: TK.month + '-01', kind: TK.kind, ov: JSON.stringify(TK.ov), lan: TK.lan, cqt: TK.cqt }).toString();
+  let R;
+  try { R = await api('GET', C('/vat-return?' + qs())); }
+  catch (e) { return page('/tokhai', `<h1>Tờ khai thuế GTGT</h1><div class="card"><span class="tag warn">${esc(e.message)}</span></div>`); }
+  const v = R.v, A = v.auto, ed = canWrite();
+  const num = (k, edit) => {
+    if (!edit || !ed) return `<td class="n">${k === 'ct21' && R.form === '01' ? (v.ct21 === true ? '[X]' : '[ ]') : fmt0(v[k])}</td>`;
+    const changed = TK.ov[k] !== undefined && +TK.ov[k] !== +(A[k] || 0);
+    return `<td class="n"><input data-ct="${k}" value="${fmt0(v[k])}" style="width:130px;text-align:right${changed ? ';background:#fef3c7' : ''}" title="${changed ? 'Đã sửa tay. Số tự tính: ' + fmt0(A[k]) : 'Số tự tính từ chứng từ, có thể sửa'}"></td>`;
+  };
+  const E01 = new Set(['ct22', 'ct23', 'ct23a', 'ct24', 'ct24a', 'ct25', 'ct26', 'ct29', 'ct30', 'ct31', 'ct32', 'ct32a', 'ct32b', 'ct33', 'ct34a', 'ct37', 'ct38', 'ct39a', 'ct40b', 'ct42']);
+  // [STT, chỉ tiêu, mã giá trị, mã thuế, in đậm]
+  const L01 = [
+    ['A', 'Không phát sinh hoạt động mua, bán trong kỳ (đánh dấu "X")', null, 'ct21', 1],
+    ['B', 'Thuế GTGT còn được khấu trừ kỳ trước chuyển sang', null, 'ct22', 1],
+    ['C', 'Kê khai thuế GTGT phải nộp ngân sách nhà nước', null, null, 1],
+    ['I', 'Hàng hoá, dịch vụ (HHDV) mua vào trong kỳ', null, null, 1],
+    ['1', 'Giá trị và thuế GTGT của hàng hoá, dịch vụ mua vào', 'ct23', 'ct24'],
+    ['', 'Trong đó: hàng hoá nhập khẩu', 'ct23a', 'ct24a'],
+    ['2', 'Thuế GTGT của HHDV mua vào được khấu trừ kỳ này', null, 'ct25'],
+    ['II', 'Hàng hoá, dịch vụ bán ra trong kỳ', null, null, 1],
+    ['1', 'Hàng hóa, dịch vụ bán ra không chịu thuế GTGT', 'ct26', null],
+    ['2', 'Hàng hóa, dịch vụ bán ra chịu thuế GTGT ([27]=[29]+[30]+[32]+[32a]−[32b]; [28]=[31]+[33])', 'ct27', 'ct28'],
+    ['a', 'Hàng hoá, dịch vụ bán ra chịu thuế suất 0%', 'ct29', null],
+    ['b', 'Hàng hoá, dịch vụ bán ra chịu thuế suất 5%', 'ct30', 'ct31'],
+    ['c', 'Hàng hoá, dịch vụ bán ra chịu thuế suất 10% (gồm cả mức giảm còn 8%)', 'ct32', 'ct33'],
+    ['d', 'Hàng hoá, dịch vụ bán ra không phải kê khai, tính nộp thuế GTGT', 'ct32a', null],
+    ['đ', 'Hàng hoá, dịch vụ không thuộc giá tính thuế GTGT (chỉ tiêu mới)', 'ct32b', null],
+    ['3', 'Hàng hoá, dịch vụ không thuộc phạm vi điều chỉnh của Luật Thuế GTGT (chỉ tiêu mới)', 'ct34a', null],
+    ['4', 'Tổng doanh thu và thuế GTGT của HHDV bán ra ([34]=[26]+[27]+[34a]; [35]=[28])', 'ct34', 'ct35'],
+    ['III', 'Thuế GTGT phát sinh trong kỳ ([36]=[35]−[25])', null, 'ct36', 1],
+    ['IV', 'Điều chỉnh giảm thuế GTGT còn được khấu trừ của các kỳ trước', null, 'ct37'],
+    ['', 'Điều chỉnh tăng thuế GTGT còn được khấu trừ của các kỳ trước', null, 'ct38'],
+    ['V', 'Thuế GTGT nhận bàn giao được khấu trừ trong kỳ', null, 'ct39a'],
+    ['VI', 'Xác định nghĩa vụ thuế GTGT phải nộp trong kỳ', null, null, 1],
+    ['1', 'Thuế GTGT phải nộp của hoạt động sản xuất kinh doanh trong kỳ ([40a]=[36]−[22]+[37]−[38]−[39a] ≥ 0)', null, 'ct40a'],
+    ['2', 'Thuế GTGT mua vào của dự án đầu tư được bù trừ với thuế GTGT phải nộp', null, 'ct40b'],
+    ['3', 'Thuế GTGT còn phải nộp trong kỳ ([40]=[40a]−[40b])', null, 'ct40', 1],
+    ['4', 'Thuế GTGT chưa khấu trừ hết kỳ này (< 0)', null, 'ct41'],
+    ['4.1', 'Thuế GTGT đề nghị hoàn', null, 'ct42'],
+    ['4.2', 'Thuế GTGT còn được khấu trừ chuyển kỳ sau ([43]=[41]−[42])', null, 'ct43', 1],
+  ];
+  const code = k => k ? `[${k.slice(2)}]` : '';
+  const body01 = () => `<table><tr><th>STT</th><th>Chỉ tiêu</th><th class="c">Mã</th><th class="n">Giá trị HHDV (chưa có thuế GTGT)</th><th class="c">Mã</th><th class="n">Thuế GTGT</th></tr>
+    ${L01.map(([stt, name, a, b, bold]) => `<tr class="${bold ? 'b' : ''}"><td class="c">${stt}</td><td>${esc(name)}</td><td class="c">${code(a)}</td>${a ? num(a, E01.has(a)) : '<td></td>'}<td class="c">${code(b)}</td>${b ? num(b, E01.has(b)) : '<td></td>'}</tr>`).join('')}</table>`;
+  const body04 = () => `<table><tr><th>STT</th><th>Nhóm ngành nghề</th><th class="n">Doanh thu chịu thuế 0% / không chịu thuế</th><th class="n">Doanh thu chịu thuế GTGT</th><th class="n">Thuế GTGT phải nộp</th></tr>
+    <tr><td class="c">1</td><td>Hàng hoá, dịch vụ không chịu thuế GTGT, chịu thuế 0% (tổng)</td><td class="c">[21]</td>${num('ct21', true)}<td></td></tr>
+    ${R.groups04.map((g, i) => `<tr><td class="c">${i + 2}</td><td>${esc(g.name)} (tỷ lệ ${g.pct}%)</td><td></td>${num(g.rev, true).replace('<td class="n">', `<td class="n"><small class="mut">${code(g.rev)}</small> `)}${num(g.tax).replace('<td class="n">', `<td class="n"><small class="mut">${code(g.tax)}</small> `)}</tr>`).join('')}
+    <tr class="b"><td class="c">6</td><td>Tổng cộng</td><td></td><td class="n"><small class="mut">[30]</small> ${fmt0(v.ct30)}</td><td class="n"><small class="mut">[31]</small> ${fmt0(v.ct31)}</td></tr>
+    <tr class="b"><td></td><td>Tổng doanh thu hàng hoá, dịch vụ bán ra ([32]=[21]+[30])</td><td></td><td class="n"><small class="mut">[32]</small> ${fmt0(v.ct32)}</td><td></td></tr></table>`;
+  const bk = (rows, t) => `<table><tr><th>Ngày</th><th>Số CT</th><th>Ký hiệu</th><th>Số HĐ</th><th>${t === 'BAN' ? 'Người mua' : 'Người bán'}</th><th>MST</th><th class="n">Thuế suất</th><th class="n">Giá trị chưa thuế</th><th class="n">Thuế GTGT</th></tr>
+    ${rows.map(r => `<tr class="click" data-id="${r.id}"><td class="c">${dvn(r.date)}</td><td>${esc(r.number)}</td><td>${esc(r.inv_series || '')}</td><td>${esc(r.invoice_no || (r.has_invoice ? '' : 'Không HĐ'))}</td><td>${esc(r.partner || '')}</td><td>${esc(r.tax_code || '')}</td><td class="n">${r.vat_rate}%</td><td class="n">${fmt0(r.amount)}</td><td class="n">${fmt0(r.vat)}</td></tr>`).join('') || '<tr><td colspan="9" class="c mut">Không có hóa đơn</td></tr>'}
+    <tr class="b"><td colspan="7">Tổng cộng</td><td class="n">${fmt0(rows.reduce((s, r) => s + r.amount, 0))}</td><td class="n">${fmt0(rows.reduce((s, r) => s + r.vat, 0))}</td></tr></table>`;
+  const P = R.period, f01 = R.form === '01';
+  page('/tokhai', `<h1>Tờ khai thuế GTGT</h1>
+    <div class="toolbar"><div><label>Kỳ kê khai</label><select id="tk_k"><option value="M" ${TK.kind === 'M' ? 'selected' : ''}>Tháng</option><option value="Q" ${TK.kind === 'Q' ? 'selected' : ''}>Quý</option></select></div>
+    <div><label>${TK.kind === 'Q' ? 'Tháng bất kỳ trong quý' : 'Tháng'}</label><input type="month" id="tk_m" value="${TK.month}"></div>
+    <div><label>Lần nộp</label><select id="tk_l"><option value="0">Lần đầu</option>${[1, 2, 3, 4, 5].map(i => `<option value="${i}" ${+TK.lan === i ? 'selected' : ''}>Bổ sung lần ${i}</option>`).join('')}</select></div>
+    <div><label>Mã CQT nơi nộp</label><input id="tk_c" value="${esc(TK.cqt)}" placeholder="VD: 79xxx" style="width:110px"></div>
+    <span style="flex:1"></span>${Object.keys(TK.ov).length ? '<button id="tk_r">Bỏ số sửa tay</button>' : ''}<button onclick="print()">In tờ khai</button><a class="btn pri" href="/api${C('/vat-return/xml?' + qs())}">Tải XML</a></div>
+    <div class="card"><div style="text-align:center"><b>TỜ KHAI THUẾ GIÁ TRỊ GIA TĂNG</b><br><i>Mẫu số ${R.form}/GTGT ${f01 ? '(áp dụng đối với người nộp thuế tính thuế theo phương pháp khấu trừ có hoạt động sản xuất kinh doanh)' : '(áp dụng đối với người nộp thuế tính thuế theo phương pháp trực tiếp trên doanh thu)'}</i><br>
+    <small>(Ban hành kèm theo Thông tư số 89/2026/TT-BTC của Bộ trưởng Bộ Tài chính)</small><br>[01] Kỳ tính thuế: ${esc(P.label)} (từ ${dvn(P.from)} đến ${dvn(P.to)}) · [02] Lần đầu ${+TK.lan ? '[ ]' : '[X]'} · [03] Bổ sung lần thứ: ${+TK.lan || ''}</div>
+    <p>[04] Tên người nộp thuế: <b>${esc(R.company.name)}</b><br>[05] Mã số thuế: <b>${esc(R.company.tax_code || '')}</b></p>
+    <p class="mut" style="text-align:right">Đơn vị tiền: đồng Việt Nam</p>
+    ${f01 ? body01() : body04()}
+    <p class="mut">Ô nền vàng là số đã sửa tay. Số tự tính lấy từ chứng từ: ${f01 ? 'hóa đơn bán ra thuế suất 0% mặc định vào [26] không chịu thuế (hàng xuất khẩu 0% thì chuyển sang [29]); thuế suất 8% (giảm thuế) kê vào dòng 10%; [25] là thuế GTGT đầu vào đã hạch toán khấu trừ (Nợ TK 133); [22] bằng [43] của kỳ trước, tính nối tiếp từ số dư đầu kỳ TK 133.' : 'doanh thu theo ngành nghề và tỷ lệ % GTGT khai báo ở Danh mục > Ngành nghề, tỷ lệ thuế.'}</p></div>
+    <div class="card"><h2 style="margin-top:0">Bảng kê hóa đơn bán ra trong kỳ (${R.sales.length})</h2>${bk(R.sales, 'BAN')}</div>
+    ${f01 ? `<div class="card"><h2 style="margin-top:0">Bảng kê hóa đơn mua vào trong kỳ (${R.buys.length})</h2>${bk(R.buys, 'MUA')}</div>` : ''}
+    <div class="card"><p class="mut" style="margin:0"><b>File XML</b> theo cấu trúc hồ sơ khai thuế điện tử (HSoKhaiThue). Bản thử nghiệm: mở bằng HTKK hoặc tải lên thuedientu.gdt.gov.vn để kiểm tra trước khi ký nộp.</p></div>`);
+  $('#tk_k').onchange = e => { TK.kind = e.target.value; route(); };
+  $('#tk_m').onchange = e => { if (e.target.value) { TK.month = e.target.value; route(); } };
+  $('#tk_l').onchange = e => { TK.lan = +e.target.value; route(); };
+  $('#tk_c').onchange = e => { TK.cqt = e.target.value.trim(); route(); };
+  if ($('#tk_r')) $('#tk_r').onclick = () => { TK.ov = {}; route(); };
+  $$('[data-ct]').forEach(el => el.onchange = () => { TK.ov[el.dataset.ct] = Math.round(+el.value.replace(/[^\d-]/g, '') || 0); route(); });
+  $$('tr[data-id]').forEach(x => x.onclick = () => location.hash = '#/voucher/' + x.dataset.id);
+});
+
+// ---------------- Rà soát sai sót ----------------
+on(/^\/ruasoat$/, async () => {
+  if (needCompany()) return;
+  const d = await api('GET', C(`/checks?from=${Q.from}&to=${Q.to}`));
+  const LV = { error: ['Lỗi cần sửa', 'warn'], warn: ['Cảnh báo', ''], info: ['Lưu ý', ''] };
+  page('/ruasoat', `<h1>Rà soát sai sót</h1><p class="mut">Chạy trước khi khóa sổ, lập tờ khai thuế, BCTC. Bấm vào từng dòng để mở chứng từ hoặc sổ liên quan.</p>
+    <div class="toolbar">${periodPicker()}<button id="ref" class="pri">Rà soát</button></div>
+    ${d.checks.length ? '' : '<div class="card"><span class="tag req">Không phát hiện sai sót</span> trong kỳ đã chọn.</div>'}
+    ${d.checks.map(c => `<div class="card"><h2 style="margin-top:0"><span class="tag ${LV[c.level][1]}">${LV[c.level][0]}</span> ${esc(c.title)} (${c.count})</h2><p class="mut">${esc(c.law)}</p>
+      <ul class="chk">${c.items.map(x => `<li>${x.voucher_id ? `<a href="#/voucher/${x.voucher_id}">${esc(x.text)}</a>` : x.report ? `<a href="#/report/${x.report}">${esc(x.text)}</a>` : x.page ? `<a href="#/${x.page}">${esc(x.text)}</a>` : esc(x.text)}</li>`).join('')}</ul>${c.count > c.items.length ? `<p class="mut">… và ${c.count - c.items.length} dòng khác</p>` : ''}</div>`).join('')}`);
+  bindPeriod(() => route());
+});
+
+// ---------------- Công việc, hạn nộp hồ sơ ----------------
+let TQ = { assignee: null, status: 'open', company_id: '', range: '45' };
+const TS_CLASS = { todo: '', doing: 'blue', waiting: 'amber', review: 'violet', done: 'green', skip: 'grey' };
+on(/^\/congviec$/, async () => {
+  if (TQ.assignee === null) TQ.assignee = S.me.user.is_admin ? '' : 'me';
+  const today = new Date().toISOString().slice(0, 10), addD = n => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const q = new URLSearchParams({ status: TQ.status, assignee: TQ.assignee, company_id: TQ.company_id, ...(TQ.range ? { to: addD(+TQ.range) } : {}), ...(TQ.status === 'done' ? { from: addD(-90) } : {}) });
+  const d = await api('GET', '/tasks?' + q);
+  S.me.tasks = await api('GET', '/me').then(x => x.tasks).catch(() => S.me.tasks);
+  const uname = u => u ? (u.full_name || u.username) : '';
+  const late = t => !['done', 'skip'].includes(t.status) && t.due_date < d.today;
+  const soon = t => !['done', 'skip'].includes(t.status) && !late(t) && t.due_date <= addD(7);
+  const mgrOf = cid => d.companies.find(c => c.id === cid)?.role === 'quanly';
+  const canEdit = cid => ['quanly', 'ketoan'].includes(d.companies.find(c => c.id === cid)?.role);
+  const days = t => Math.round((Date.parse(t.due_date) - Date.parse(d.today)) / 864e5);
+  page('/congviec', `<h1>Công việc, hạn nộp hồ sơ</h1>
+    <p class="mut">Phần mềm tự lập lịch tờ khai GTGT, TNCN (theo kỳ khai cài ở Thông tin DN), BCTC và quyết toán năm. Hạn nộp theo Điều 10 Nghị định 252/2026/NĐ-CP; hạn trùng thứ Bảy, Chủ nhật, lễ 1/1, 30/4, 1/5, 2/9 được lùi sang ngày làm việc kế tiếp. Nghỉ Tết Âm lịch, nghỉ bù: quản lý sửa hạn trực tiếp.</p>
+    <div class="card"><h2 style="margin-top:0">Tổng hợp theo nhân viên (việc chưa xong, hạn trong 45 ngày)</h2><table><tr><th>Nhân viên</th><th class="n">Quá hạn</th><th class="n">Đến hạn 7 ngày</th><th class="n">Chờ KH gửi chứng từ</th><th class="n">Chờ kiểm tra</th><th class="n">Tổng chưa xong</th></tr>
+    ${d.summary.map(x => `<tr class="click" data-sum="${x.assignee_id ?? 'none'}"><td>${x.assignee_id ? esc(uname(x)) : '<i class="mut">Chưa giao</i>'}</td><td class="n">${x.overdue ? `<span class="tag warn">${x.overdue}</span>` : ''}</td><td class="n">${x.soon || ''}</td><td class="n">${x.waiting || ''}</td><td class="n">${x.review || ''}</td><td class="n">${x.open}</td></tr>`).join('') || '<tr><td colspan="6" class="mut c">Không có việc dở dang</td></tr>'}</table></div>
+    <div class="toolbar">
+      <div><label>Người thực hiện</label><select id="t_as"><option value="me" ${TQ.assignee === 'me' ? 'selected' : ''}>Việc của tôi</option><option value="" ${TQ.assignee === '' ? 'selected' : ''}>Tất cả</option><option value="none" ${TQ.assignee === 'none' ? 'selected' : ''}>Chưa giao</option>${d.users.map(u => `<option value="${u.id}" ${String(TQ.assignee) === String(u.id) ? 'selected' : ''}>${esc(uname(u))}</option>`).join('')}</select></div>
+      <div><label>Trạng thái</label><select id="t_st"><option value="open">Chưa xong</option><option value="">Tất cả</option>${Object.entries(d.statuses).map(([k, n]) => `<option value="${k}" ${TQ.status === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <div><label>Hạn đến</label><select id="t_rg">${[['7', '7 ngày tới'], ['45', '45 ngày tới'], ['120', '4 tháng tới'], ['', 'Tất cả']].map(([k, n]) => `<option value="${k}" ${TQ.range === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+      <div class="w2" style="min-width:220px"><label>Khách hàng</label><select id="t_co">${opts(d.companies, 'id', c => c.name + (c.tax_code ? ' – ' + c.tax_code : ''), TQ.company_id, 'Tất cả khách hàng')}</select></div>
+      <span style="flex:1"></span>${d.companies.some(c => canEdit(c.id)) ? '<button class="pri" id="t_new">+ Thêm việc</button>' : ''}</div>
+    <div class="card" id="t_add" style="display:none"><div class="row"><div class="w2"><label>Khách hàng</label><select id="n_co">${opts(d.companies.filter(c => canEdit(c.id)), 'id', 'name', TQ.company_id)}</select></div><div class="w2"><label>Tên công việc</label><input id="n_ti" placeholder="Ví dụ: Nộp hồ sơ thay đổi ĐKKD, đối chiếu công nợ..."></div><div class="sm" style="flex-basis:150px"><label>Hạn</label><input type="date" id="n_du" value="${addD(7)}"></div><div><label>Người thực hiện</label><select id="n_as">${opts(d.users, 'id', uname, '', 'Nhân viên phụ trách DN')}</select></div><button class="pri" id="n_ok">Lưu</button></div></div>
+    <div class="card"><table class="tasks"><tr><th>Hạn</th><th>Khách hàng</th><th>Công việc</th><th>Người thực hiện</th><th>Trạng thái</th><th>Ghi chú</th></tr>
+    ${d.tasks.map(t => `<tr data-t="${t.id}" class="${late(t) ? 'late' : soon(t) ? 'soon' : ''}">
+      <td class="c" style="white-space:nowrap">${mgrOf(t.company_id) ? `<input type="date" data-f="due_date" value="${t.due_date}" style="width:140px">` : dvn(t.due_date)}<br><small class="mut">${['done', 'skip'].includes(t.status) ? (t.done_at ? 'Xong ' + dvn(t.done_at) : '') : late(t) ? `<b style="color:var(--err)">Quá hạn ${-days(t)} ngày</b>` : days(t) === 0 ? '<b>Hạn hôm nay</b>' : `Còn ${days(t)} ngày`}</small></td>
+      <td><a href="#" data-go="${t.company_id}">${esc(t.company_name)}</a>${t.tax_code ? `<br><small class="mut">${esc(t.tax_code)}</small>` : ''}</td>
+      <td>${esc(t.title)}${t.kind === 'KHAC' && (mgrOf(t.company_id) || t.updated_by === S.me.user.id) ? ` <button data-del title="Xóa việc" style="padding:0 6px">×</button>` : ''}${t.reviewer_name && t.status === 'review' ? `<br><small class="mut">Người kiểm tra: ${esc(t.reviewer_name)}</small>` : ''}</td>
+      <td>${mgrOf(t.company_id) ? `<select data-f="assignee_id">${opts(d.users, 'id', uname, t.assignee_id, '— Chưa giao —')}</select>` : esc(t.assignee_name || t.assignee_username || '')}</td>
+      <td>${canEdit(t.company_id) ? `<select data-f="status" class="st ${TS_CLASS[t.status]}">${Object.entries(d.statuses).map(([k, n]) => `<option value="${k}" ${t.status === k ? 'selected' : ''}>${n}</option>`).join('')}</select>` : `<span class="tag">${d.statuses[t.status]}</span>`}${t.done_by_name && ['done', 'skip'].includes(t.status) ? `<br><small class="mut">${esc(t.done_by_name)}</small>` : ''}</td>
+      <td>${canEdit(t.company_id) ? `<input data-f="note" value="${esc(t.note || '')}" placeholder="Ghi chú, vướng mắc...">` : esc(t.note || '')}</td></tr>`).join('') || '<tr><td colspan="6" class="mut c">Không có công việc phù hợp bộ lọc</td></tr>'}</table></div>`);
+  const reload = () => route();
+  $('#t_as').onchange = e => { TQ.assignee = e.target.value; reload(); };
+  $('#t_st').onchange = e => { TQ.status = e.target.value; reload(); };
+  $('#t_st').value = TQ.status;
+  $('#t_rg').onchange = e => { TQ.range = e.target.value; reload(); };
+  $('#t_co').onchange = e => { TQ.company_id = e.target.value; reload(); };
+  $$('[data-sum]').forEach(r => r.onclick = () => { TQ.assignee = r.dataset.sum === 'none' ? 'none' : (r.dataset.sum === String(S.me.user.id) ? 'me' : r.dataset.sum); TQ.status = 'open'; reload(); });
+  $$('[data-go]').forEach(a => a.onclick = async e => { e.preventDefault(); S.cid = +a.dataset.go; localStorage.setItem('cid', S.cid); await loadMeta(); location.hash = '#/'; });
+  if ($('#t_new')) $('#t_new').onclick = () => { $('#t_add').style.display = ''; $('#n_ti').focus(); };
+  if ($('#n_ok')) $('#n_ok').onclick = async () => { try { await api('POST', '/tasks', { company_id: $('#n_co').value, title: $('#n_ti').value, due_date: $('#n_du').value, assignee_id: $('#n_as').value }); toast('Đã thêm việc'); reload(); } catch (e) { toast(e.message, true); } };
+  $$('tr[data-t]').forEach(row => {
+    const id = row.dataset.t;
+    $$('[data-f]', row).forEach(el => el.onchange = async () => {
+      try { await api('PUT', '/tasks/' + id, { [el.dataset.f]: el.value }); toast('Đã cập nhật'); if (el.dataset.f !== 'note') reload(); } catch (e) { toast(e.message, true); reload(); }
+    });
+    const del = $('[data-del]', row);
+    if (del) del.onclick = async () => { if (!confirm('Xóa việc này?')) return; try { await api('DELETE', '/tasks/' + id); reload(); } catch (e) { toast(e.message, true); } };
+  });
+});
+
+function companyForm(c, users) {
   const regs = S.me.regimes;
   return `<div class="row"><div class="w2"><label>Tên doanh nghiệp</label><input id="c_name" value="${esc(c.name)}"></div><div><label>Mã số thuế</label><input id="c_tax_code" value="${esc(c.tax_code)}"></div></div>
   <div class="row" style="margin-top:8px"><div class="w2"><label>Địa chỉ</label><input id="c_address" value="${esc(c.address)}"></div><div><label>Người đại diện theo pháp luật</label><input id="c_legal_rep" value="${esc(c.legal_rep)}"></div><div><label>Kế toán trưởng / người phụ trách kế toán</label><input id="c_chief_accountant" value="${esc(c.chief_accountant)}"></div></div>
   <div class="row" style="margin-top:8px"><div class="w2"><label>Chế độ kế toán</label><select id="c_regime">${Object.entries(regs).map(([k, r]) => `<option value="${k}" ${k === (c.regime || 'TT58') ? 'selected' : ''} ${r.ready ? '' : 'disabled'}>${esc(r.name)}${r.ready ? '' : ' (đang phát triển)'}</option>`).join('')}</select></div>
   <div class="w2" id="g58"><label>Nhóm theo phương pháp tính thuế (TT58)</label><select id="c_tt58_group">${[1, 2, 3, 4].map(g => `<option value="${g}" ${+c.tt58_group === g ? 'selected' : ''}>${TT58G[g]}</option>`).join('')}</select></div>
+  <div class="w2" id="ghkd"><label>Nhóm hộ kinh doanh (TT 152/2025/TT-BTC)</label><select id="c_hkd_group">${[1, 2, 3].map(g => `<option value="${g}" ${+(c.regime === 'HKD' ? c.tt58_group : 2) === g ? 'selected' : ''}>${HKDG[g]}</option>`).join('')}</select></div>
   <div id="g133"><label>Phương pháp tính thuế GTGT</label><select id="c_vat_method"><option value="KT">Khấu trừ</option><option value="TT" ${c.vat_method === 'TT' ? 'selected' : ''}>Trực tiếp</option></select></div>
-  <div class="sm"><label>Thuế suất TNDN (%)</label><input id="c_cit_rate" value="${c.cit_rate ?? 15}"></div><div class="sm" style="flex-basis:150px"><label>Ngày bắt đầu hạch toán</label><input type="date" id="c_start_date" value="${c.start_date || year + 1 + '-01-01'}"></div></div>
+  <div class="sm"><label id="l_cit">Thuế suất TNDN (%)</label><input id="c_cit_rate" value="${c.cit_rate ?? 15}"></div><div class="sm" style="flex-basis:150px"><label>Ngày bắt đầu hạch toán</label><input type="date" id="c_start_date" value="${c.start_date || year + 1 + '-01-01'}"></div></div>
+  <div class="row" style="margin-top:8px"><div><label>Kỳ khai thuế GTGT</label><select id="c_vat_period">${[['M', 'Theo tháng'], ['Q', 'Theo quý'], ['', 'Không kê khai']].map(([k, n]) => `<option value="${k}" ${(c.vat_period ?? 'Q') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+  <div><label>Kỳ khai thuế TNCN (khấu trừ)</label><select id="c_pit_period">${[['', 'Không phát sinh'], ['M', 'Theo tháng'], ['Q', 'Theo quý']].map(([k, n]) => `<option value="${k}" ${(c.pit_period ?? '') === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+  <div><label>Quyết toán, BCTC năm</label><select id="c_annual_tasks"><option value="1">Có</option><option value="0" ${c.annual_tasks === 0 ? 'selected' : ''}>Không theo dõi</option></select></div>
+  ${users ? `<div><label>Nhân viên phụ trách</label><select id="c_staff_id">${opts(users, 'id', u => u.full_name || u.username, c.staff_id, '— Chưa giao —')}</select></div>
+  <div><label>Người kiểm tra</label><select id="c_reviewer_id">${opts(users, 'id', u => u.full_name || u.username, c.reviewer_id, '— Không —')}</select></div>` : ''}</div>
+  <p class="mut">Kỳ khai, nhân viên phụ trách dùng để tự lập lịch hạn nộp ở mục <a href="#/congviec">Công việc, hạn nộp</a>.</p>
+  <p class="mut">Hộ kinh doanh: doanh thu năm đến 500 triệu đồng không chịu thuế GTGT, không nộp TNCN; trên 500 triệu đến 3 tỷ đồng được chọn nộp TNCN theo tỷ lệ % doanh thu (phần vượt 500 triệu) hoặc trên thu nhập, thuế suất 15% (Luật Thuế TNCN số 109/2025/QH15, áp dụng từ kỳ tính thuế 2026). Sổ kế toán theo Thông tư 152/2025/TT-BTC (hiệu lực 01/01/2026, thay TT 88/2021/TT-BTC).</p>
   <p class="mut">Thuế suất TNDN: 15% với DN tổng doanh thu năm không quá 3 tỷ đồng, 17% với DN từ trên 3 tỷ đến 50 tỷ đồng, 20% các trường hợp khác (Điều 10 Luật Thuế TNDN số 67/2025/QH15).</p>`;
 }
-const readCompany = () => Object.fromEntries(['name', 'tax_code', 'address', 'legal_rep', 'chief_accountant', 'regime', 'tt58_group', 'vat_method', 'cit_rate', 'start_date'].map(f => [f, $('#c_' + f).value]));
-const toggleRegime = () => { const t = $('#c_regime').value === 'TT58'; $('#g58').style.display = t ? '' : 'none'; $('#g133').style.display = t ? 'none' : ''; };
+const readCompany = () => { const o = Object.fromEntries(['name', 'tax_code', 'address', 'legal_rep', 'chief_accountant', 'regime', 'tt58_group', 'vat_method', 'cit_rate', 'start_date', 'vat_period', 'pit_period', 'annual_tasks', 'staff_id', 'reviewer_id'].filter(f => $('#c_' + f)).map(f => [f, $('#c_' + f).value])); if (o.regime === 'HKD') o.tt58_group = $('#c_hkd_group').value; return o; };
+const HKDG = ['', 'Nhóm 1: doanh thu năm ≤ 500 triệu – không chịu GTGT, không nộp TNCN (sổ S1a-HKD)', 'Nhóm 2: GTGT và TNCN theo tỷ lệ % doanh thu (sổ S2a-HKD)', 'Nhóm 3: GTGT theo tỷ lệ %, TNCN trên thu nhập tính thuế (sổ S2b–S2e-HKD)'];
+const toggleRegime = () => { const r = $('#c_regime').value, t = r === 'TT58', h = r === 'HKD'; $('#g58').style.display = t ? '' : 'none'; $('#ghkd').style.display = h ? '' : 'none'; $('#g133').style.display = t || h ? 'none' : ''; $('#l_cit').textContent = h ? 'Thuế suất TNCN trên thu nhập (%) – nhóm 3' : 'Thuế suất TNDN (%)'; };
 on(/^\/settings$/, async () => {
   if (needCompany()) return;
   const c = S.meta.company, mgr = S.meta.role === 'quanly';
-  page('/settings', `<h1>Thông tin doanh nghiệp</h1><div class="card">${companyForm(c)}${mgr ? '<button class="pri" id="sv" style="margin-top:10px">Lưu thông tin</button>' : ''}</div>
-    <h2>Khóa sổ kế toán</h2><div class="card"><p class="mut">Sau khi khóa sổ, không ai được thêm, sửa, xóa chứng từ có ngày từ ngày khóa trở về trước.</p><div class="row"><div class="sm" style="flex-basis:160px"><label>Khóa sổ đến ngày</label><input type="date" id="lk" value="${c.locked_until || ''}"></div>${mgr ? '<button id="lks">Cập nhật khóa sổ</button>' : ''}</div></div>
+  const members = mgr ? await api('GET', C('/members')) : null;
+  page('/settings', `<h1>Thông tin doanh nghiệp</h1><div class="card">${companyForm(c, members)}${mgr ? '<button class="pri" id="sv" style="margin-top:10px">Lưu thông tin</button>' : ''}</div>
+    <h2>Khóa sổ kế toán</h2><div class="card"><p class="mut">Sau khi khóa sổ, không ai được thêm, sửa, xóa chứng từ có ngày từ ngày khóa trở về trước. Nên chạy <a href="#/ruasoat">Rà soát sai sót</a> trước khi khóa sổ.</p><div class="row"><div class="sm" style="flex-basis:160px"><label>Khóa sổ đến ngày</label><input type="date" id="lk" value="${c.locked_until || ''}"></div>${mgr ? '<button id="lks">Cập nhật khóa sổ</button>' : ''}</div></div>
     ${!isTT58() && mgr ? `<h2>Kết chuyển cuối kỳ</h2><div class="card"><p class="mut">Tạo chứng từ nghiệp vụ khác: khấu trừ thuế GTGT, kết chuyển doanh thu, chi phí sang TK 911 và lãi/lỗ sang TK 4212 cho kỳ đang chọn (${dvn(Q.from)} – ${dvn(Q.to)}).</p><button id="kc">Tạo bút toán kết chuyển</button></div>` : ''}
     ${mgr ? '<h2>Nhật ký thao tác</h2><div class="card" id="aud"></div>' : ''}`);
   toggleRegime(); $('#c_regime').onchange = toggleRegime;
@@ -608,7 +944,7 @@ on(/^\/admin$/, async () => {
   if (!S.me.user.is_admin) { location.hash = '#/'; return; }
   const users = await api('GET', '/admin/users');
   page('/admin', `<h1>Quản trị hệ thống</h1>
-    <h2>Thêm doanh nghiệp</h2><div class="card">${companyForm({})}<button class="pri" id="addc" style="margin-top:10px">Tạo doanh nghiệp</button></div>
+    <h2>Thêm doanh nghiệp</h2><div class="card">${companyForm({}, users.filter(u => u.active))}<button class="pri" id="addc" style="margin-top:10px">Tạo doanh nghiệp</button></div>
     <h2>Người dùng và phân quyền</h2><div class="card"><div class="row"><div><label>Tên đăng nhập</label><input id="nu"></div><div><label>Họ tên</label><input id="nf"></div><div><label>Mật khẩu</label><input id="np" type="password"></div><div class="sm"><label>Quản trị hệ thống</label><input type="checkbox" id="na"></div><button class="pri" id="addu">Thêm người dùng</button></div></div>
     <div class="card"><table><tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Vai trò</th><th>Doanh nghiệp được phân quyền</th><th></th></tr>
     ${users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.full_name)}</td><td>${u.is_admin ? 'Quản trị' : 'Người dùng'}${u.active ? '' : ' <span class="tag warn">Đã khóa</span>'}</td><td>${u.is_admin ? '<span class="mut">Tất cả</span>' : u.memberships.map(m => `${esc(S.me.companies.find(c => c.id === m.company_id)?.name || m.company_id)} <span class="tag">${{ quanly: 'Quản lý', ketoan: 'Kế toán', xem: 'Chỉ xem' }[m.role]}</span>`).join('<br>')}</td><td><button data-u="${u.id}">Phân quyền</button></td></tr>`).join('')}</table></div>

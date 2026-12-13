@@ -4,9 +4,10 @@ const cookieParser = require('cookie-parser');
 const crypto = require('crypto');
 const path = require('path');
 const { db, tx } = require('./src/db');
-const { REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES } = require('./src/charts');
+const { REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES, HKD_LINES, isSimple } = require('./src/charts');
 const P = require('./src/posting');
 const R = require('./src/reports');
+const TK = require('./src/tasks');
 
 const app = express();
 // Chạy sau reverse proxy (Caddy/Nginx, HTTPS): đặt TRUST_PROXY=1 để nhận đúng IP và giao thức
@@ -18,8 +19,10 @@ app.use((req, res, next) => {
   if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000');
   next();
 });
-app.use(express.json({ limit: '2mb' }));
 app.use(cookieParser());
+// Nhập file (Excel, XML hóa đơn, sao kê) gửi kèm nội dung file: cho phép tới 25MB, chỉ sau khi đã đăng nhập (xem route)
+const jsonSmall = express.json({ limit: '2mb' }), jsonBig = express.json({ limit: '25mb' });
+app.use((req, res, next) => (/^\/api\/c\/\d+\/import\//.test(req.path) && req.cookies?.sid ? jsonBig : jsonSmall)(req, res, next));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------- Mật khẩu & phiên ----------
@@ -120,7 +123,7 @@ app.post('/api/logout', (req, res) => { if (req.cookies.sid) db.prepare('DELETE 
 app.use('/api', auth);
 
 // Nhật ký thao tác: ghi mọi thao tác thêm/sửa/xóa thành công
-const ENT = { vouchers: 'chứng từ', partners: 'đối tượng', items: 'vật tư hàng hóa', cash_accounts: 'quỹ/ngân hàng', business_lines: 'ngành nghề', warehouses: 'kho', cost_objects: 'đối tượng THCP', accounts: 'tài khoản', assets: 'tài sản', depreciation: 'khấu hao, phân bổ', closing: 'kết chuyển', openings: 'số dư đầu kỳ', settings: 'thông tin doanh nghiệp', users: 'người dùng', companies: 'doanh nghiệp', password: 'mật khẩu', lock: 'khóa sổ' };
+const ENT = { vouchers: 'chứng từ', partners: 'đối tượng', items: 'vật tư hàng hóa', cash_accounts: 'quỹ/ngân hàng', business_lines: 'ngành nghề', warehouses: 'kho', cost_objects: 'đối tượng THCP', accounts: 'tài khoản', assets: 'tài sản', depreciation: 'khấu hao, phân bổ', closing: 'kết chuyển', openings: 'số dư đầu kỳ', settings: 'thông tin doanh nghiệp', tasks: 'công việc', users: 'người dùng', companies: 'doanh nghiệp', password: 'mật khẩu', lock: 'khóa sổ' };
 const VERB = { POST: 'Thêm', PUT: 'Sửa', DELETE: 'Xóa' };
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET' || req.path === '/logout') return next();
@@ -147,7 +150,7 @@ app.get('/api/me', wrap(req => {
     : db.prepare('SELECT c.id, c.name, c.tax_code, c.regime, m.role FROM companies c JOIN memberships m ON m.company_id=c.id WHERE m.user_id=? ORDER BY c.name').all(req.user.id);
   const approve = approverCompanies(req.user);
   const pending = approve ? db.prepare("SELECT COUNT(*) n FROM users WHERE status='pending'").get().n : 0;
-  return { user: { ...req.user, can_approve: !!approve }, companies, regimes: REGIMES_PUBLIC, pending };
+  return { user: { ...req.user, can_approve: !!approve }, companies, regimes: REGIMES_PUBLIC, pending, tasks: TK.myCounts(req.user) };
 }));
 const REGIMES_PUBLIC = Object.fromEntries(Object.entries(REGIMES).map(([k, v]) => [k, { name: v.name, ready: v.ready, accounts_visible: v.accounts_visible }]));
 
@@ -201,6 +204,20 @@ app.post('/api/approvals/:id/reject', approverOnly, wrap(req => {
   return { ok: true };
 }));
 
+// ---------- Công việc, hạn nộp hồ sơ (mọi DN được phân quyền) ----------
+app.get('/api/tasks', wrap(req => TK.list(req.user, req.query)));
+app.post('/api/tasks', wrap(req => TK.create(req.user, req.body || {})));
+app.put('/api/tasks/:id', wrap(req => {
+  const r = TK.update(req.user, +req.params.id, req.body || {});
+  req._audited = 1; audit(r.task.company_id, req.user.id, 'Cập nhật công việc', `${r.task.title}: ${TK.STATUS[r.status]}`, req.ip);
+  return { ok: true };
+}));
+app.delete('/api/tasks/:id', wrap(req => {
+  const r = TK.remove(req.user, +req.params.id);
+  req._audited = 1; audit(r.task.company_id, req.user.id, 'Xóa công việc', r.task.title, req.ip);
+  return { ok: true };
+}));
+
 // ---------- Quản trị hệ thống ----------
 app.get('/api/admin/users', adminOnly, wrap(() => {
   const users = db.prepare('SELECT id, username, full_name, is_admin, active, contact FROM users WHERE status=\'active\' ORDER BY username').all();
@@ -242,9 +259,9 @@ function seedCompany(cid, regime) {
   db.prepare("INSERT INTO cash_accounts (company_id, name, kind, account_code) VALUES (?, 'Tiền mặt tại quỹ', 'TM', ?)").run(cid, MAP.cash);
   db.prepare("INSERT INTO warehouses (company_id, code, name) VALUES (?, 'KHO01', 'Kho chính')").run(cid);
   const bl = db.prepare('INSERT INTO business_lines (company_id, name, vat_pct, cit_pct) VALUES (?,?,?,?)');
-  for (const [n, v, c] of DEFAULT_LINES) bl.run(cid, n, v, c);
+  for (const [n, v, c] of (regime === 'HKD' ? HKD_LINES : DEFAULT_LINES)) bl.run(cid, n, v, c);
 }
-const COMPANY_FIELDS = ['name', 'tax_code', 'address', 'legal_rep', 'chief_accountant', 'regime', 'tt58_group', 'vat_method', 'cit_method', 'cit_rate', 'start_date'];
+const COMPANY_FIELDS = ['name', 'tax_code', 'address', 'legal_rep', 'chief_accountant', 'regime', 'tt58_group', 'vat_method', 'cit_method', 'cit_rate', 'start_date', 'vat_period', 'pit_period', 'annual_tasks'];
 function normCompany(b) {
   const o = {}; for (const f of COMPANY_FIELDS) o[f] = b[f] ?? null;
   if (!o.name) throw new Error('Nhập tên doanh nghiệp');
@@ -254,18 +271,47 @@ function normCompany(b) {
     o.tt58_group = +o.tt58_group || 1;
     o.vat_method = [3, 4].includes(o.tt58_group) ? 'KT' : 'TT';
     o.cit_method = [2, 4].includes(o.tt58_group) ? 'TN' : 'TL';
+  } else if (o.regime === 'HKD') {
+    // Nhóm 1: không chịu GTGT, không nộp TNCN (doanh thu năm ≤ 500 triệu); nhóm 2: GTGT và TNCN theo tỷ lệ % doanh thu;
+    // nhóm 3: GTGT theo tỷ lệ %, TNCN trên thu nhập tính thuế (Điều 4, 5, 6 Thông tư 152/2025/TT-BTC)
+    o.tt58_group = Math.min(3, Math.max(1, +o.tt58_group || 2));
+    o.vat_method = 'TT'; o.cit_method = o.tt58_group === 3 ? 'TN' : 'TL';
   } else { o.tt58_group = null; o.vat_method = o.vat_method || 'KT'; o.cit_method = 'TN'; }
   o.cit_rate = o.cit_rate === null || o.cit_rate === '' ? 15 : +o.cit_rate;
+  o.vat_period = ['M', 'Q'].includes(o.vat_period) ? o.vat_period : (o.vat_period === '' ? '' : 'Q');
+  o.pit_period = ['M', 'Q'].includes(o.pit_period) ? o.pit_period : '';
+  o.annual_tasks = o.annual_tasks === null ? 1 : (+o.annual_tasks ? 1 : 0);
   o.start_date = o.start_date || (o.regime === 'TT200' ? '2025-01-01' : '2027-01-01');
   const maxD = REGIMES[o.regime].max_date;
   if (maxD && o.start_date > maxD) throw new Error(`${REGIMES[o.regime].name}. Ngày bắt đầu hạch toán không được sau ${maxD.split('-').reverse().join('/')}; từ năm 2026 chọn TT 99/2025/TT-BTC.`);
   return o;
 }
+// Nhân viên phụ trách, người kiểm tra của DN. Quản trị chọn được mọi người dùng (tự cấp quyền Kế toán nếu chưa có);
+// quản lý DN chỉ chọn trong số người đã được phân quyền Quản lý / Kế toán ở DN này.
+function setStaff(user, c, b) {
+  if (b.staff_id === undefined && b.reviewer_id === undefined) return;
+  const pick = f => (b[f] === undefined ? c[f] : (+b[f] || null));
+  const staff = pick('staff_id'), reviewer = pick('reviewer_id');
+  for (const uid of [staff, reviewer]) {
+    if (!uid) continue;
+    const u = db.prepare("SELECT id, is_admin FROM users WHERE id=? AND active=1 AND status='active'").get(uid);
+    if (!u) throw new Error('Người dùng được chọn không tồn tại hoặc đã bị khóa');
+    if (u.is_admin) continue;
+    const m = db.prepare('SELECT role FROM memberships WHERE user_id=? AND company_id=?').get(uid, c.id);
+    if (!m || m.role === 'xem') {
+      if (!user.is_admin) throw new Error('Người được chọn chưa có quyền Kế toán hoặc Quản lý ở DN này. Nhờ quản trị phân quyền trước.');
+      db.prepare("INSERT OR REPLACE INTO memberships VALUES (?,?,'ketoan')").run(uid, c.id);
+    }
+  }
+  db.prepare('UPDATE companies SET staff_id=?, reviewer_id=? WHERE id=?').run(staff, reviewer, c.id);
+  TK.reassignOnStaffChange(c.id, c.staff_id, staff);
+}
 app.post('/api/admin/companies', adminOnly, wrap(req => {
   const o = normCompany(req.body);
   return tx(() => {
     const r = db.prepare(`INSERT INTO companies (${COMPANY_FIELDS.join(',')}) VALUES (${COMPANY_FIELDS.map(() => '?').join(',')})`).run(...COMPANY_FIELDS.map(f => o[f]));
-    const id = Number(r.lastInsertRowid); seedCompany(id, o.regime); return { id };
+    const id = Number(r.lastInsertRowid); seedCompany(id, o.regime);
+    setStaff(req.user, { id, staff_id: null, reviewer_id: null }, req.body); return { id };
   });
 }));
 app.delete('/api/admin/companies/:id', adminOnly, wrap(req => {
@@ -302,16 +348,22 @@ co.get('/meta', wrap(req => ({
   types: P.TYPE_NAMES, thu: P.THU_PURPOSES, chi: P.CHI_PURPOSES, cp_groups: CP_GROUPS, map: mapFor(req.company.regime), books: R.bookList(req.company),
 })));
 
+co.get('/members', wrap(req => req.user.is_admin
+  ? db.prepare("SELECT id, username, full_name, is_admin FROM users WHERE active=1 AND status='active' ORDER BY full_name, username").all()
+  : TK.assignableUsers(req.user, [cid(req)])));
 co.put('/settings', managerOnly, wrap(req => {
   const o = normCompany({ ...req.company, ...req.body });
   if (o.regime !== req.company.regime) {
     const used = db.prepare('SELECT 1 FROM journal WHERE company_id=? LIMIT 1').get(cid(req));
-    const ok = (['TT58', 'TT133'].includes(o.regime) && ['TT58', 'TT133'].includes(req.company.regime)) || (req.company.regime === 'TT200' && o.regime === 'TT99');
-    if (used && !ok) throw new Error('DN đã có dữ liệu, chỉ được chuyển giữa TT58 và TT133, hoặc từ TT200 sang TT99');
+    const ok = (['TT58', 'TT133', 'HKD'].includes(o.regime) && ['TT58', 'TT133', 'HKD'].includes(req.company.regime)) || (req.company.regime === 'TT200' && o.regime === 'TT99');
+    if (used && !ok) throw new Error('DN đã có dữ liệu, chỉ được chuyển giữa TT58, TT133 và hộ kinh doanh, hoặc từ TT200 sang TT99');
     const ins = db.prepare('INSERT INTO accounts VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET name=excluded.name');
     for (const [code, name, parent, nature] of REGIMES[o.regime].chart) ins.run(cid(req), code, name, parent, nature);
   }
-  db.prepare(`UPDATE companies SET ${COMPANY_FIELDS.map(f => f + '=?').join(',')} WHERE id=?`).run(...COMPANY_FIELDS.map(f => o[f]), cid(req));
+  tx(() => {
+    db.prepare(`UPDATE companies SET ${COMPANY_FIELDS.map(f => f + '=?').join(',')} WHERE id=?`).run(...COMPANY_FIELDS.map(f => o[f]), cid(req));
+    setStaff(req.user, req.company, req.body);
+  });
   return { ok: true };
 }));
 co.put('/lock', managerOnly, wrap(req => {
@@ -426,14 +478,15 @@ co.post('/closing', wrap(req => ({ id: P.closingEntries(req.company, req.user.id
 
 // Số dư đầu kỳ
 co.get('/openings', wrap(req => db.prepare("SELECT * FROM journal WHERE company_id=? AND src='open' ORDER BY id").all(cid(req))));
-co.put('/openings', wrap(req => {
-  const rows = req.body.rows || [];
-  if (req.company.locked_until) throw new Error('DN đã khóa sổ, không sửa số dư đầu kỳ được');
-  const items = new Map(db.prepare('SELECT * FROM items WHERE company_id=?').all(cid(req)).map(i => [i.id, i]));
-  const cash = new Map(db.prepare('SELECT * FROM cash_accounts WHERE company_id=?').all(cid(req)).map(i => [i.id, i]));
+co.put('/openings', wrap(req => { saveOpenings(req.company, req.body.rows || []); return { ok: true }; }));
+function saveOpenings(company, rows) {
+  const cid = () => company.id;
+  if (company.locked_until) throw new Error('DN đã khóa sổ, không sửa số dư đầu kỳ được');
+  const items = new Map(db.prepare('SELECT * FROM items WHERE company_id=?').all(cid()).map(i => [i.id, i]));
+  const cash = new Map(db.prepare('SELECT * FROM cash_accounts WHERE company_id=?').all(cid()).map(i => [i.id, i]));
   tx(() => {
-    db.prepare("DELETE FROM journal WHERE company_id=? AND src='open'").run(cid(req));
-    const defWh = db.prepare('SELECT MIN(id) id FROM warehouses WHERE company_id=?').get(cid(req))?.id || null;
+    db.prepare("DELETE FROM journal WHERE company_id=? AND src='open'").run(cid());
+    const defWh = db.prepare('SELECT MIN(id) id FROM warehouses WHERE company_id=?').get(cid())?.id || null;
     const ins = db.prepare(`INSERT INTO journal (company_id, src, date, debit, credit, amount, description, partner_id, item_id, qty, debit_cash_id, credit_cash_id, kind, debit_partner_id, credit_partner_id, debit_wh_id) VALUES (?, 'open', '1900-01-01', ?, ?, ?, 'Số dư đầu kỳ', ?, ?, ?, ?, NULL, ?, ?, ?, ?)`);
     for (const r of rows) {
       let acc = r.account; const amt = Math.round(+r.amount || 0); if (!amt && !+r.qty) continue;
@@ -443,15 +496,68 @@ co.put('/openings', wrap(req => {
       if (!acc) throw new Error('Thiếu tài khoản cho số dư đầu kỳ');
       const side = r.side === 'C' ? 'C' : 'D';
       const pid = r.partner_id ? +r.partner_id : null;
-      ins.run(cid(req), side === 'D' ? acc : '000', side === 'D' ? '000' : acc, amt, pid, r.item_id ? +r.item_id : null, +r.qty || 0, cashId, kind,
+      ins.run(cid(), side === 'D' ? acc : '000', side === 'D' ? '000' : acc, amt, pid, r.item_id ? +r.item_id : null, +r.qty || 0, cashId, kind,
         side === 'D' ? pid : null, side === 'C' ? pid : null, kind === 'open_stock' ? (+r.wh_id || +items.get(+r.item_id)?.wh_id || defWh) : null);
     }
   });
-  return { ok: true };
-}));
+}
+
+// ---------- Nhập từ Excel: danh mục, số dư đầu kỳ ----------
+const IM = require('./src/importer');
+const fileBuf = b => { if (!b || !b.file) throw new Error('Chưa chọn file'); return Buffer.from(String(b.file).replace(/^data:[^,]*,/, ''), 'base64'); };
+co.get('/import/template', (req, res) => {
+  res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="MauNhapLieu_KetoanATA.xlsx"` });
+  res.send(IM.template(req.company));
+});
+// ---------- Nhập hóa đơn điện tử (XML, zip, Excel danh sách từ cổng TCT) ----------
+const EI = require('./src/einvoice');
+co.post('/import/einvoice', (req, res) => {
+  try {
+    const b = req.body || {}, files = Array.isArray(b.files) ? b.files : [];
+    if (!files.length) throw new Error('Chưa chọn file');
+    if (!b.apply) return res.json(EI.analyze(req.company, files, b.dir || null));
+    if (req.role === 'xem') throw new Error('Tài khoản chỉ có quyền xem');
+    const r = EI.apply(req.company, req.user.id, files, { selected: b.selected || [], maps: b.maps || {}, forceDir: b.dir || null, payment: b.payment || {} });
+    req._audited = 1; audit(cid(req), req.user.id, 'Nhập hóa đơn điện tử', `${r.created} hóa đơn từ ${files.map(f => f.name).join(', ')}`.slice(0, 300), req.ip);
+    res.json(r);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+// ---------- Nhập sao kê ngân hàng (Excel) -> chứng từ báo có / báo nợ ----------
+const BK = require('./src/bank');
+co.post('/import/bank', (req, res) => {
+  try {
+    const b = req.body || {}, buf = fileBuf(b);
+    if (!b.apply) return res.json(BK.analyze(req.company, b.cash_account_id, buf));
+    if (req.role === 'xem') throw new Error('Tài khoản chỉ có quyền xem');
+    const r = BK.apply(req.company, req.user.id, b.cash_account_id, buf, b.selected || [], b.decisions || {});
+    req._audited = 1; audit(cid(req), req.user.id, 'Nhập sao kê ngân hàng', `${b.name || ''}: ${r.created} chứng từ, ${r.skipped} dòng bỏ qua`.slice(0, 300), req.ip);
+    res.json(r);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+co.post('/import/catalog', (req, res) => {
+  try {
+    const apply = !!req.body.apply;
+    if (apply && req.body.has_openings && req.role !== 'quanly' && req.company.locked_until) throw new Error('DN đã khóa sổ');
+    const r = IM.run(req.company, fileBuf(req.body), { apply, target: req.body.target || null, saveOpenings });
+    if (apply) { req._audited = 1; audit(cid(req), req.user.id, 'Nhập Excel', `${req.body.name || ''}: ` + r.report.map(x => `${x.sheet} +${x.add}/~${x.update}`).join(', '), req.ip); }
+    res.json(r);
+  } catch (e) { res.status(400).json({ error: e.message, errors: e.errors }); }
+});
 
 // Sổ sách, báo cáo
 co.get('/reports/:key', wrap(req => R.run(cid(req), req.params.key, req.query)));
+co.get('/checks', wrap(req => require('./src/checks').run(req.company, req.query.from || '1900-01-01', req.query.to || '2999-12-31')));
+// Tờ khai thuế GTGT 01/GTGT, 04/GTGT (TT 89/2026/TT-BTC)
+const VR = require('./src/vatreturn');
+const vrQ = q => { let ov = {}; try { ov = q.ov ? JSON.parse(q.ov) : {}; } catch { } return { from: q.from, kind: q.kind, ov, lan: Math.max(0, Math.min(99, +q.lan || 0)), cqt: String(q.cqt || '').slice(0, 10) }; };
+co.get('/vat-return', wrap(req => VR.build(req.company, vrQ(req.query))));
+co.get('/vat-return/xml', (req, res) => {
+  try {
+    const r = VR.xml(req.company, vrQ(req.query));
+    audit(cid(req), req.user.id, 'Xuất XML tờ khai GTGT', r.name, req.ip);
+    res.set({ 'Content-Type': 'application/xml; charset=utf-8', 'Content-Disposition': `attachment; filename="${r.name}"` }).send(r.xml);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 co.get('/dashboard', wrap(req => R.dashboard(cid(req), req.query.from, req.query.to)));
 co.get('/audit', managerOnly, wrap(req => db.prepare('SELECT a.*, u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id WHERE company_id=? ORDER BY a.id DESC LIMIT 300').all(cid(req))));
 

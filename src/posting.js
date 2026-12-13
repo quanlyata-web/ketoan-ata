@@ -1,6 +1,6 @@
 'use strict';
 const { db, tx } = require('./db');
-const { MAP, REGIMES, mapFor } = require('./charts');
+const { MAP, REGIMES, mapFor, isSimple } = require('./charts');
 
 const STOCK_KINDS = ['HH', 'VL', 'DC', 'TP'];
 const PREFIX = { BAN: 'BH', MUA: 'MH', THU: 'PT', CHI: 'PC', CHUYEN: 'CT', NK: 'NK', XK: 'XK', KHAC: 'NV' };
@@ -160,7 +160,7 @@ function saveVoucher(company, userId, input, id) {
   }).filter(l => l.amount || l.qty);
   if (!lines.length) throw new Error('Chứng từ chưa có dòng chi tiết');
   if (['XK', 'NK', 'BAN', 'MUA'].includes(type)) for (const l of lines) if (l.qty < 0) throw new Error('Số lượng không được âm');
-  if (company.regime !== 'TT58') {
+  if (!isSimple(company)) {
     const known = new Set(db.prepare('SELECT code FROM accounts WHERE company_id=?').all(company.id).map(a => a.code));
     for (const l of lines) for (const a of [l.account, l.account2]) if (a && !known.has(a)) throw new Error(`Tài khoản ${a} không có trong hệ thống tài khoản ${company.regime} của DN`);
   }
@@ -251,7 +251,7 @@ module.exports = { saveVoucher, recalcCosts, nextNumber, TYPE_NAMES, THU_PURPOSE
 
 // Kết chuyển cuối kỳ (TT133): bù trừ thuế GTGT, kết chuyển doanh thu/chi phí sang 911 và lãi/lỗ sang 4212
 function closingEntries(company, userId, from, to) {
-  if (company.regime === 'TT58') throw new Error('TT58 không cần kết chuyển: phần mềm tự tính trên sổ');
+  if (isSimple(company)) throw new Error('TT58 và hộ kinh doanh không cần kết chuyển: phần mềm tự tính trên sổ');
   recalcCosts(company.id);
   const rows = db.prepare("SELECT * FROM journal WHERE company_id=? AND date<=? AND (date>=? OR src='open')").all(company.id, to, from);
   const bal = (pfx, onlyPeriod) => rows.filter(r => !onlyPeriod || r.src !== 'open').reduce((s, r) => s + (r.debit.startsWith(pfx) ? r.amount : 0) - (r.credit.startsWith(pfx) ? r.amount : 0), 0);

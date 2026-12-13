@@ -201,6 +201,7 @@ const TT24 = [
 
 const REGIMES = {
   TT58:  { name: 'TT 58/2026/TT-BTC – DN siêu nhỏ', chart: TT133, ready: true, accounts_visible: false },
+  HKD:   { name: 'TT 152/2025/TT-BTC – Hộ kinh doanh, cá nhân kinh doanh', chart: TT133, ready: true, accounts_visible: false },
   TT133: { name: 'TT 133/2016/TT-BTC – DN nhỏ và vừa', chart: TT133, ready: true, accounts_visible: true },
   TT99:  { name: 'TT 99/2025/TT-BTC – Chế độ kế toán DN', chart: TT99, ready: true, accounts_visible: true },
   TT200: { name: 'TT 200/2014/TT-BTC – hết hiệu lực từ 01/01/2026 (chỉ dữ liệu năm 2025 trở về trước)', chart: TT200, ready: true, accounts_visible: true, max_date: '2025-12-31' },
@@ -246,4 +247,17 @@ const DEFAULT_LINES = [
   ['Hoạt động kinh doanh khác', 2, 0.5],
 ];
 
-module.exports = { TT133, TT200, TT99, TT24, REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES };
+// Hộ kinh doanh: tỷ lệ % GTGT và % TNCN tính trên doanh thu theo ngành (Phụ lục I Thông tư 40/2021/TT-BTC).
+// Từ kỳ tính thuế 2026 áp dụng Luật Thuế TNCN số 109/2025/QH15: kiểm tra lại tỷ lệ theo văn bản hướng dẫn mới khi có thay đổi.
+const HKD_LINES = [
+  ['Phân phối, cung cấp hàng hóa', 1, 0.5],
+  ['Dịch vụ, xây dựng không bao thầu NVL', 5, 2],
+  ['Sản xuất, vận tải, dịch vụ gắn với hàng hóa, xây dựng có bao thầu NVL', 3, 1.5],
+  ['Cho thuê tài sản', 5, 5],
+  ['Hoạt động kinh doanh khác', 2, 1],
+];
+// Chế độ không dùng tài khoản trên giao diện (phần mềm hạch toán ẩn theo hệ thống TK TT133)
+const SIMPLE = ['TT58', 'HKD'];
+const isSimple = r => SIMPLE.includes(typeof r === 'string' ? r : r?.regime);
+
+module.exports = { TT133, TT200, TT99, TT24, REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES, HKD_LINES, SIMPLE, isSimple };
