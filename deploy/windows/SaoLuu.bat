@@ -4,6 +4,8 @@ chcp 65001 >nul
 cd /d "%~dp0..\.."
 set "OD=%OneDriveCommercial%"
 if "%OD%"=="" set "OD=%OneDrive%"
+if not "%OD%"=="" if not exist "%OD%\" set "OD="
+if "%OD%"=="" if exist "%USERPROFILE%\OneDrive\" set "OD=%USERPROFILE%\OneDrive"
 set "BACKUP_DIR=%CD%\data\backup"
 if not "%OD%"=="" set "BACKUP_DIR=%OD%\KetoanATA-SaoLuu"
 if "%KEEP%"=="" set KEEP=30
