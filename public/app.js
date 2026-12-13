@@ -43,7 +43,7 @@ function shell(active, content) {
     ${L('/cat/partners', 'Khách hàng, NCC')}${L('/cat/items', 'Hàng hóa, dịch vụ')}${L('/cat/cash_accounts', 'Quỹ tiền, ngân hàng')}${L('/cat/warehouses', 'Kho')}${L('/cat/cost_objects', 'Đối tượng THCP')}${L('/cat/business_lines', 'Ngành nghề, tỷ lệ thuế')}
     ${tt58 ? '' : L('/accounts', 'Hệ thống tài khoản')}${L('/openings', 'Số dư đầu kỳ')}
     <div class="grp">Tài sản</div>${L('/cat/assets', 'TSCĐ, CCDC, CP trả trước')}${L('/khauhao', 'Khấu hao, phân bổ')}
-    <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}${L('/inphieu', 'In phiếu thu, chi, nhập, xuất')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tokhai', 'Tờ khai thuế GTGT')}
+    <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}${L('/inphieu', 'In phiếu thu, chi, nhập, xuất')}${L('/xuatso', 'Xuất hàng loạt sổ, BCTC')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tokhai', 'Tờ khai thuế GTGT')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
     ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Mật khẩu, bảo mật 2 lớp')}
   </nav><div class="side-mask" id="sidemask"></div><div><div class="top">
@@ -474,10 +474,7 @@ on(/^\/report\/(\w+)$/, async (key) => {
     : ['S2c', 'KHO', 'H2d'].includes(key) ? `<div><label>Mặt hàng</label><select id="ritem">${opts(S.meta.items.filter(i => i.kind !== 'DV'), 'id', i => `${i.code} – ${i.name}`, RQ.item_id, 'Tất cả')}</select></div><div><label>Kho</label><select id="rwh">${opts(S.meta.whs, 'id', 'name', RQ.wh_id, 'Tất cả')}</select></div>` : '';
   page('/reports', `<div class="toolbar">${periodPicker()}${extra}<button id="ref" class="pri">Xem</button><button id="prn">In</button><button id="xls">Xuất Excel</button><a class="btn" href="#/reports">Danh sách sổ</a></div>
     <div class="card" id="rpt">
-      <div class="print-head"><div><b>${co.regime === 'HKD' ? 'HỘ, CÁ NHÂN KINH DOANH' : 'Đơn vị'}:</b> ${esc(co.name)}<br><b>Địa chỉ:</b> ${esc(co.address || '')}<br><b>MST:</b> ${esc(co.tax_code || '')}</div><div style="text-align:right">${code ? `<b>Mẫu số ${esc(code)}</b><br>` : ''}<i>(Kèm theo ${({ HKD: 'Thông tư số 152/2025/TT-BTC ngày 31/12/2025', TT58: 'Thông tư số 58/2026/TT-BTC ngày 25/5/2026', TT133: 'Thông tư số 133/2016/TT-BTC ngày 26/8/2016', TT99: 'Thông tư số 99/2025/TT-BTC ngày 27/10/2025', TT200: 'Thông tư số 200/2014/TT-BTC ngày 22/12/2014', TT24: 'Thông tư số 24/2024/TT-BTC ngày 17/4/2024' })[co.regime] || ''} của Bộ Tài chính)</i></div></div>
-      <div class="rpt-title"><h2>${esc(rest.join(' ') || code)}</h2><div>${key.startsWith('B01') ? `Tại ngày ${dvn(Q.to)}` : `Từ ngày ${dvn(Q.from)} đến ngày ${dvn(Q.to)}`}</div><div class="mut">Đơn vị tính: đồng</div></div>
-      ${renderReport(key, r.data, prev?.data)}
-      <div class="signs"><div><b>NGƯỜI LẬP BIỂU</b><br><i>(Ký, họ tên)</i></div><div><b>${co.regime === 'TT58' ? 'NGƯỜI PHỤ TRÁCH KẾ TOÁN' : 'KẾ TOÁN TRƯỞNG'}</b><br><i>(Ký, họ tên)</i><br><br><br><br>${esc(co.chief_accountant || '')}</div><div>Ngày ... tháng ... năm ...<br><b>${co.regime === 'TT24' ? 'THỦ TRƯỞNG ĐƠN VỊ' : co.regime === 'HKD' ? 'NGƯỜI ĐẠI DIỆN HỘ KINH DOANH / CÁ NHÂN KINH DOANH' : 'NGƯỜI ĐẠI DIỆN THEO PHÁP LUẬT'}</b><br><i>(Ký, họ tên, đóng dấu)</i><br><br><br>${esc(co.legal_rep || '')}</div></div>
+      ${rptInner(key, book, r.data, prev?.data, co, Q.from, Q.to)}
     </div>`);
   bindPeriod(() => route());
   $$('[data-ag]').forEach(x => x.onclick = () => { const r = $(`[data-agd="${x.dataset.ag}"]`); r.style.display = r.style.display === 'none' ? '' : 'none'; });
@@ -492,6 +489,13 @@ on(/^\/report\/(\w+)$/, async (key) => {
     a.download = `${code}_${co.tax_code || co.id}_${Q.from}_${Q.to}.xls`; a.click();
   };
 });
+function rptInner(key, book, data, prevData, co, from, to) {
+  const [code, ...rest] = book.nocode ? ['', book.name] : book.name.split(' ');
+  return `<div class="print-head"><div><b>${co.regime === 'HKD' ? 'HỘ, CÁ NHÂN KINH DOANH' : 'Đơn vị'}:</b> ${esc(co.name)}<br><b>Địa chỉ:</b> ${esc(co.address || '')}<br><b>MST:</b> ${esc(co.tax_code || '')}</div><div style="text-align:right">${code ? `<b>Mẫu số ${esc(code)}</b><br>` : ''}<i>(Kèm theo ${({ HKD: 'Thông tư số 152/2025/TT-BTC ngày 31/12/2025', TT58: 'Thông tư số 58/2026/TT-BTC ngày 25/5/2026', TT133: 'Thông tư số 133/2016/TT-BTC ngày 26/8/2016', TT99: 'Thông tư số 99/2025/TT-BTC ngày 27/10/2025', TT200: 'Thông tư số 200/2014/TT-BTC ngày 22/12/2014', TT24: 'Thông tư số 24/2024/TT-BTC ngày 17/4/2024' })[co.regime] || ''} của Bộ Tài chính)</i></div></div>
+      <div class="rpt-title"><h2>${esc(rest.join(' ') || code)}</h2><div>${key.startsWith('B01') ? `Tại ngày ${dvn(to)}` : `Từ ngày ${dvn(from)} đến ngày ${dvn(to)}`}</div><div class="mut">Đơn vị tính: đồng</div></div>
+      ${renderReport(key, data, prevData)}
+      <div class="signs"><div><b>NGƯỜI LẬP BIỂU</b><br><i>(Ký, họ tên)</i></div><div><b>${co.regime === 'TT58' ? 'NGƯỜI PHỤ TRÁCH KẾ TOÁN' : 'KẾ TOÁN TRƯỞNG'}</b><br><i>(Ký, họ tên)</i><br><br><br><br>${esc(co.chief_accountant || '')}</div><div>Ngày ... tháng ... năm ...<br><b>${co.regime === 'TT24' ? 'THỦ TRƯỞNG ĐƠN VỊ' : co.regime === 'HKD' ? 'NGƯỜI ĐẠI DIỆN HỘ KINH DOANH / CÁ NHÂN KINH DOANH' : 'NGƯỜI ĐẠI DIỆN THEO PHÁP LUẬT'}</b><br><i>(Ký, họ tên, đóng dấu)</i><br><br><br>${esc(co.legal_rep || '')}</div></div>`;
+}
 const tr = (cells, cls = '') => `<tr class="${cls}">${cells.map(c => Array.isArray(c) ? `<td class="${c[1] || ''}" ${c[2] ? `colspan="${c[2]}"` : ''}>${c[0]}</td>` : `<td>${c}</td>`).join('')}</tr>`;
 const N = v => [fmt(v), 'n'];
 function renderReport(key, d, prev) {
@@ -944,6 +948,103 @@ on(/^\/tonghop$/, async () => {
   $('#s_x').onclick = () => {
     const html = `<html><head><meta charset="utf-8"></head><body><h3>Tổng hợp các khách hàng từ ${dvn(Q.from)} đến ${dvn(Q.to)}</h3>${$('#s_t').outerHTML.replace(/<a [^>]*>|<\/a>/g, '')}</body></html>`;
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + html], { type: 'application/vnd.ms-excel' })); a.download = `TongHopKhachHang_${Q.from}_${Q.to}.xls`; a.click();
+  };
+});
+
+// ---------------- Xuất hàng loạt sổ sách, BCTC (bàn giao khách, lưu trữ) ----------------
+// File nén .zip không nén (STORE) tạo ngay trên trình duyệt
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = u8 => { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+function makeZip(files) {
+  const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+  const d = new Date(), dt = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF, dd = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = typeof f.data === 'string' ? enc.encode(f.data) : f.data, crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, dt, true); h.setUint16(12, dd, true);
+    h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true); h.setUint16(28, 0, true);
+    parts.push(new Uint8Array(h.buffer), name, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, dt, true); c.setUint16(14, dd, true);
+    c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true); c.setUint32(42, off, true);
+    central.push(new Uint8Array(c.buffer), name);
+    off += 30 + name.length + data.length;
+  }
+  const csize = central.reduce((a, x) => a + x.length, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, csize, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...central, new Uint8Array(e.buffer)], { type: 'application/zip' });
+}
+const fileSafe = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').slice(0, 60);
+const XLS_CSS = 'table{border-collapse:collapse}td,th{border:1px solid #999;padding:3px 5px;font-family:"Times New Roman";font-size:12pt}.n{text-align:right;mso-number-format:"#,##0"}.c{text-align:center}.b td{font-weight:bold}.print-head{display:flex;justify-content:space-between}.signs{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;margin-top:20px}';
+let XQ = { sel: null, books: 'req' };
+on(/^\/xuatso$/, async () => {
+  const cos = S.me.companies;
+  if (!cos.length) return needCompany();
+  if (!XQ.sel) XQ.sel = new Set([S.cid]);
+  page('/xuatso', `<h1>Xuất hàng loạt sổ sách, báo cáo tài chính</h1>
+    <p class="mut">Tạo một file nén (.zip) gồm toàn bộ sổ kế toán, BCTC của một hoặc nhiều doanh nghiệp trong kỳ, mỗi sổ là một file Excel; hoặc in tất cả (chọn máy in "Lưu thành PDF" để có file PDF). Dùng để bàn giao cho khách và lưu trữ tài liệu kế toán theo Điều 41 Luật Kế toán số 88/2015/QH13 và Nghị định 174/2016/NĐ-CP.</p>
+    <div class="toolbar">${periodPicker()}<div><label>Sổ cần xuất</label><select id="x_b"><option value="req" ${XQ.books === 'req' ? 'selected' : ''}>Sổ, báo cáo bắt buộc</option><option value="all" ${XQ.books === 'all' ? 'selected' : ''}>Tất cả sổ, báo cáo</option></select></div></div>
+    <div class="card"><h2 style="margin-top:0">Doanh nghiệp (${cos.length})</h2><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="x_all" ${XQ.sel.size === cos.length ? 'checked' : ''}> Chọn tất cả</label>
+    <div style="columns:3;margin-top:8px">${cos.map(c => `<label style="display:flex;gap:6px;align-items:center;break-inside:avoid"><input type="checkbox" data-xc="${c.id}" ${XQ.sel.has(c.id) ? 'checked' : ''}> ${esc(c.name)} <small class="mut">(${c.regime})</small></label>`).join('')}</div>
+    <div class="row" style="gap:8px;margin-top:12px"><button class="pri" id="x_zip">Tải file nén Excel (.zip)</button><button id="x_prn">In / lưu PDF tất cả</button></div><div id="x_st" class="mut" style="margin-top:8px"></div></div>
+    <div id="x_out"></div>`);
+  bindPeriod(() => route());
+  $('#x_b').onchange = e => { XQ.books = e.target.value; };
+  $$('[data-xc]').forEach(x => x.onchange = () => { x.checked ? XQ.sel.add(+x.dataset.xc) : XQ.sel.delete(+x.dataset.xc); });
+  $('#x_all').onchange = e => { XQ.sel = new Set(e.target.checked ? cos.map(c => c.id) : []); route(); };
+  // Lấy toàn bộ sổ của các DN đã chọn: [{company, book, html}]
+  const collect = async () => {
+    const ids = cos.filter(c => XQ.sel.has(c.id)).map(c => c.id);
+    if (!ids.length) throw new Error('Chọn ít nhất một doanh nghiệp');
+    const keepCid = S.cid, keepMeta = S.meta, out = [];
+    try {
+      for (const [ci, id] of ids.entries()) {
+        S.cid = id; S.meta = await api('GET', C('/meta'));
+        const co = S.meta.company, books = S.meta.books.filter(b => XQ.books === 'all' || b.required);
+        for (const [bi, b] of books.entries()) {
+          $('#x_st').textContent = `Đang lập ${co.name} (${ci + 1}/${ids.length}): ${b.name} (${bi + 1}/${books.length})...`;
+          try {
+            if (b.key === 'SOCAI') {
+              const cd = (await api('GET', C(`/reports/CDTK?from=${Q.from}&to=${Q.to}`))).data;
+              const accs = (cd.rows || cd).filter(x => x.code && !/^0/.test(x.code) && (x.dk_no || x.dk_co || x.ps_no || x.ps_co) && !S.meta.accounts.some(a => a.parent === x.code)).map(x => x.code);
+              let html = '';
+              for (const a of accs) { const r = await api('GET', C(`/reports/SOCAI?from=${Q.from}&to=${Q.to}&account=${a}`)); html += rptInner('SOCAI', { ...b, name: b.name + ' – TK ' + a }, r.data, null, co, Q.from, Q.to) + '<br style="page-break-after:always">'; }
+              out.push({ co, b, html });
+              continue;
+            }
+            const r = await api('GET', C(`/reports/${b.key}?from=${Q.from}&to=${Q.to}`));
+            let prev = null;
+            if (b.key.startsWith('B01')) { const d = new Date(Q.from + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - 1); prev = (await api('GET', C(`/reports/${b.key}?to=${d.toISOString().slice(0, 10)}&from=1900-01-01`))).data; }
+            out.push({ co, b, html: rptInner(b.key, b, r.data, prev, co, Q.from, Q.to) });
+          } catch (e) { out.push({ co, b, html: `<p>Lỗi lập ${esc(b.name)}: ${esc(e.message)}</p>` }); }
+        }
+      }
+    } finally { S.cid = keepCid; S.meta = keepMeta; }
+    return out;
+  };
+  const busy = on => { $('#x_zip').disabled = $('#x_prn').disabled = on; };
+  $('#x_zip').onclick = async () => {
+    busy(true);
+    try {
+      const list = await collect(), files = [];
+      for (const [i, x] of list.entries()) {
+        const dir = `${fileSafe(x.co.tax_code || x.co.id)}_${fileSafe(x.co.name)}`;
+        files.push({ name: `${dir}/${String(i + 1).padStart(2, '0')}_${fileSafe(x.b.name.split(' ')[0])}_${fileSafe(x.b.key)}.xls`, data: '﻿' + `<html><head><meta charset="utf-8"><style>${XLS_CSS}</style></head><body>${x.html}</body></html>` });
+      }
+      const a = document.createElement('a'); a.href = URL.createObjectURL(makeZip(files)); a.download = `SoSach_BCTC_${Q.from}_${Q.to}.zip`; a.click();
+      $('#x_st').textContent = `Đã tạo ${files.length} file sổ, báo cáo của ${XQ.sel.size} doanh nghiệp.`;
+    } catch (e) { toast(e.message, true); $('#x_st').textContent = ''; }
+    busy(false);
+  };
+  $('#x_prn').onclick = async () => {
+    busy(true);
+    try {
+      const list = await collect();
+      $('#x_out').innerHTML = list.map(x => `<div class="card xso" style="page-break-after:always;break-after:page">${x.html}</div>`).join('');
+      $('#x_st').textContent = `Đã lập ${list.length} sổ, báo cáo. Đang mở hộp thoại in...`;
+      setTimeout(() => window.print(), 300);
+    } catch (e) { toast(e.message, true); }
+    busy(false);
   };
 });
 
