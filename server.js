@@ -37,7 +37,7 @@ const wrap = fn => (req, res) => { try { const r = fn(req, res); if (r !== undef
 function auth(req, res, next) {
   const s = req.cookies.sid && db.prepare('SELECT * FROM sessions WHERE token=? AND expires>?').get(req.cookies.sid, Date.now());
   if (!s) return res.status(401).json({ error: 'Chưa đăng nhập' });
-  req.user = db.prepare('SELECT id, username, full_name, is_admin, must_change FROM users WHERE id=? AND active=1').get(s.user_id);
+  req.user = db.prepare('SELECT id, username, full_name, is_admin, must_change FROM users WHERE id=? AND active=1 AND status=\'active\'').get(s.user_id);
   if (!req.user) return res.status(401).json({ error: 'Tài khoản đã bị khóa' });
   // Mật khẩu mặc định / quá yếu: chỉ cho xem thông tin và đổi mật khẩu
   if (req.user.must_change && !['/me', '/me/password', '/logout'].includes(req.path)) return res.status(403).json({ error: 'Vui lòng đổi mật khẩu trước khi sử dụng' });
@@ -57,7 +57,7 @@ app.post('/api/login', wrap((req, res) => {
   const k1 = ip + '|' + name, k2 = ip;
   if (failCount(k1) >= 5 || failCount(k2) >= 30) throw new Error('Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau 15 phút.');
   const pw = String(req.body.password || '');
-  const u = db.prepare('SELECT * FROM users WHERE lower(username)=? AND active=1').get(name);
+  const u = db.prepare("SELECT * FROM users WHERE lower(username)=? AND (active=1 OR status IN ('pending','rejected'))").get(name);
   if (!u || !verify(pw, u.password_hash)) {
     FAILS.get(k1).push(Date.now()); FAILS.get(k2).push(Date.now());
     console.warn(new Date().toISOString(), 'Đăng nhập sai:', name, ip);
@@ -65,6 +65,9 @@ app.post('/api/login', wrap((req, res) => {
     throw new Error('Sai tên đăng nhập hoặc mật khẩu');
   }
   FAILS.delete(k1);
+  // Chỉ báo trạng thái chờ duyệt / từ chối khi đã nhập đúng mật khẩu (không lộ thông tin cho người dò)
+  if (u.status === 'pending') throw new Error('Tài khoản đang chờ duyệt. Vui lòng liên hệ quản lý hoặc chờ được duyệt.');
+  if (u.status === 'rejected') throw new Error('Đăng ký tài khoản đã bị từ chối' + (u.review_note ? ': ' + u.review_note : '') + '. Vui lòng liên hệ quản trị.');
   if (WEAK.includes(pw)) db.prepare('UPDATE users SET must_change=1 WHERE id=?').run(u.id);
   db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());
   const token = crypto.randomBytes(32).toString('hex');
@@ -73,6 +76,45 @@ app.post('/api/login', wrap((req, res) => {
   res.cookie('sid', token, { httpOnly: true, sameSite: 'lax', secure: !!req.secure, maxAge: 12 * 3600e3 });
   return { ok: true };
 }));
+// ---------- Tự đăng ký tài khoản (chờ duyệt) ----------
+// Giới hạn: mỗi IP tối đa 3 lần đăng ký thành công / 24 giờ và 10 lần gửi / giờ; toàn hệ thống tối đa 30 tài khoản chờ duyệt
+const REG = new Map();
+const regHits = (k, win) => { const a = (REG.get(k) || []).filter(t => t > Date.now() - win); REG.set(k, a); return a; };
+const USERNAME_RE = /^[a-z0-9][a-z0-9._]{2,29}$/;
+function checkStrong(pw, username) {
+  if (pw.length < 8 || !/[A-Za-z]/.test(pw) || !/\d/.test(pw)) throw new Error('Mật khẩu tối thiểu 8 ký tự, gồm cả chữ và số');
+  const low = pw.toLowerCase();
+  if (WEAK.includes(low) || (username && low.includes(username))) throw new Error('Mật khẩu quá dễ đoán (không dùng mật khẩu phổ biến hoặc chứa tên đăng nhập)');
+}
+app.post('/api/register', wrap(req => {
+  const ip = req.ip || '', b = req.body || {};
+  if (regHits('try|' + ip, 3600e3).length >= 10 || regHits('ok|' + ip, 24 * 3600e3).length >= 3) throw new Error('Đã đăng ký quá nhiều lần từ máy này. Vui lòng thử lại sau.');
+  REG.get('try|' + ip).push(Date.now());
+  if (b.website) throw new Error('Không hợp lệ'); // ô ẩn chống máy tự động điền
+  const username = String(b.username || '').trim().toLowerCase();
+  const full_name = String(b.full_name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
+  const contact = String(b.contact || '').trim().slice(0, 80);
+  const pw = String(b.password || '');
+  if (full_name.length < 4) throw new Error('Nhập đầy đủ họ và tên');
+  if (!USERNAME_RE.test(username)) throw new Error('Tên đăng nhập 3–30 ký tự, chỉ gồm chữ không dấu, số, dấu chấm hoặc gạch dưới, viết liền (ví dụ: nguyenvana)');
+  const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(contact), isPhone = /^(\+?84|0)\d{9,10}$/.test(contact.replace(/[\s.-]/g, ''));
+  if (!isEmail && !isPhone) throw new Error('Nhập email hoặc số điện thoại hợp lệ để quản lý liên hệ');
+  checkStrong(pw, username);
+  if (pw !== String(b.password2 || '')) throw new Error('Hai lần nhập mật khẩu không khớp');
+  if (db.prepare("SELECT COUNT(*) n FROM users WHERE status='pending'").get().n >= 30) throw new Error('Hệ thống đang có nhiều yêu cầu chờ duyệt. Vui lòng liên hệ quản trị.');
+  const old = db.prepare('SELECT id, status FROM users WHERE lower(username)=?').get(username);
+  if (old && old.status !== 'rejected') throw new Error('Tên đăng nhập đã có người dùng, vui lòng chọn tên khác');
+  tx(() => {
+    // tên từng bị từ chối thì cho đăng ký lại: đổi tên bản ghi cũ để giữ lịch sử
+    if (old) db.prepare("UPDATE users SET username = username || '~tuchoi' || id WHERE id=?").run(old.id);
+    const r = db.prepare("INSERT INTO users (username, password_hash, full_name, is_admin, active, status, contact, reg_ip) VALUES (?,?,?,0,0,'pending',?,?)").run(username, hash(pw), full_name, contact, ip);
+    audit(null, Number(r.lastInsertRowid), 'Đăng ký tài khoản', `${username} – ${full_name} – ${contact}`, ip);
+  });
+  REG.get('ok|' + ip).push(Date.now());
+  console.log(new Date().toISOString(), 'Đăng ký mới chờ duyệt:', username, ip);
+  return { ok: true };
+}));
+
 app.post('/api/logout', (req, res) => { if (req.cookies.sid) db.prepare('DELETE FROM sessions WHERE token=?').run(req.cookies.sid); res.clearCookie('sid'); res.json({ ok: true }); });
 
 app.use('/api', auth);
@@ -103,7 +145,9 @@ app.get('/api/me', wrap(req => {
   const companies = req.user.is_admin
     ? db.prepare("SELECT c.id, c.name, c.tax_code, c.regime, 'quanly' role FROM companies c ORDER BY c.name").all()
     : db.prepare('SELECT c.id, c.name, c.tax_code, c.regime, m.role FROM companies c JOIN memberships m ON m.company_id=c.id WHERE m.user_id=? ORDER BY c.name').all(req.user.id);
-  return { user: req.user, companies, regimes: REGIMES_PUBLIC };
+  const approve = approverCompanies(req.user);
+  const pending = approve ? db.prepare("SELECT COUNT(*) n FROM users WHERE status='pending'").get().n : 0;
+  return { user: { ...req.user, can_approve: !!approve }, companies, regimes: REGIMES_PUBLIC, pending };
 }));
 const REGIMES_PUBLIC = Object.fromEntries(Object.entries(REGIMES).map(([k, v]) => [k, { name: v.name, ready: v.ready, accounts_visible: v.accounts_visible }]));
 
@@ -118,9 +162,48 @@ app.post('/api/me/password', wrap(req => {
   return { ok: true };
 }));
 
+// ---------- Duyệt tài khoản tự đăng ký ----------
+// Người duyệt: quản trị hệ thống (mọi DN, mọi quyền) hoặc người có quyền Quản lý ở ít nhất 1 DN
+// (chỉ giao được DN mình quản lý, quyền Kế toán hoặc Chỉ xem). Trả về null nếu không có quyền duyệt.
+function approverCompanies(user) {
+  if (user.is_admin) return { roles: ['quanly', 'ketoan', 'xem'], companies: db.prepare('SELECT id, name, tax_code FROM companies ORDER BY name').all() };
+  const cs = db.prepare("SELECT c.id, c.name, c.tax_code FROM companies c JOIN memberships m ON m.company_id=c.id WHERE m.user_id=? AND m.role='quanly' ORDER BY c.name").all(user.id);
+  return cs.length ? { roles: ['ketoan', 'xem'], companies: cs } : null;
+}
+const approverOnly = (req, res, next) => { req.approve = approverCompanies(req.user); return req.approve ? next() : res.status(403).json({ error: 'Chỉ quản trị hoặc quản lý được duyệt tài khoản' }); };
+app.get('/api/approvals', approverOnly, wrap(req => ({
+  ...req.approve,
+  pending: db.prepare("SELECT id, username, full_name, contact, reg_ip, created_at FROM users WHERE status='pending' ORDER BY id").all(),
+  recent: db.prepare("SELECT u.id, u.username, u.full_name, u.contact, u.status, u.reviewed_at, u.review_note, r.username reviewer FROM users u LEFT JOIN users r ON r.id=u.reviewed_by WHERE u.reviewed_at IS NOT NULL ORDER BY u.reviewed_at DESC LIMIT 30").all()
+})));
+const pendingUser = id => { const u = db.prepare("SELECT * FROM users WHERE id=? AND status='pending'").get(id); if (!u) throw new Error('Không tìm thấy yêu cầu đăng ký (có thể đã được người khác xử lý)'); return u; };
+app.post('/api/approvals/:id/approve', approverOnly, wrap(req => {
+  const u = pendingUser(+req.params.id);
+  const allowedC = new Set(req.approve.companies.map(c => c.id));
+  const ms = (Array.isArray(req.body.memberships) ? req.body.memberships : []).filter(m => m && m.role);
+  if (!ms.length) throw new Error('Chọn ít nhất 1 doanh nghiệp và quyền cho người dùng');
+  for (const m of ms) {
+    if (!allowedC.has(+m.company_id)) throw new Error('Bạn không có quyền giao doanh nghiệp này');
+    if (!req.approve.roles.includes(m.role)) throw new Error('Bạn không được giao quyền này');
+  }
+  tx(() => {
+    db.prepare("UPDATE users SET status='active', active=1, must_change=0, reviewed_by=?, reviewed_at=datetime('now') WHERE id=?").run(req.user.id, u.id);
+    for (const m of ms) db.prepare('INSERT OR REPLACE INTO memberships VALUES (?,?,?)').run(u.id, +m.company_id, m.role);
+  });
+  const names = ms.map(m => `${req.approve.companies.find(c => c.id === +m.company_id).name} (${{ quanly: 'Quản lý', ketoan: 'Kế toán', xem: 'Chỉ xem' }[m.role]})`).join(', ');
+  audit(null, req.user.id, 'Duyệt tài khoản', `${u.username} – ${names}`, req.ip); req._audited = true;
+  return { ok: true };
+}));
+app.post('/api/approvals/:id/reject', approverOnly, wrap(req => {
+  const u = pendingUser(+req.params.id), note = String(req.body.reason || '').trim().slice(0, 200);
+  db.prepare("UPDATE users SET status='rejected', active=0, reviewed_by=?, reviewed_at=datetime('now'), review_note=? WHERE id=?").run(req.user.id, note || null, u.id);
+  audit(null, req.user.id, 'Từ chối tài khoản', u.username + (note ? ' – ' + note : ''), req.ip); req._audited = true;
+  return { ok: true };
+}));
+
 // ---------- Quản trị hệ thống ----------
 app.get('/api/admin/users', adminOnly, wrap(() => {
-  const users = db.prepare('SELECT id, username, full_name, is_admin, active FROM users ORDER BY username').all();
+  const users = db.prepare('SELECT id, username, full_name, is_admin, active, contact FROM users WHERE status=\'active\' ORDER BY username').all();
   const ms = db.prepare('SELECT * FROM memberships').all();
   return users.map(u => ({ ...u, memberships: ms.filter(m => m.user_id === u.id) }));
 }));
@@ -134,6 +217,7 @@ app.post('/api/admin/users', adminOnly, wrap(req => {
 }));
 app.put('/api/admin/users/:id', adminOnly, wrap(req => {
   const b = req.body, id = +req.params.id;
+  if (db.prepare("SELECT 1 FROM users WHERE id=? AND coalesce(status,'active')<>'active'").get(id)) throw new Error('Tài khoản đang chờ duyệt: xử lý ở mục Duyệt tài khoản');
   tx(() => {
     db.prepare('UPDATE users SET full_name=?, is_admin=?, active=? WHERE id=?').run(b.full_name || '', b.is_admin ? 1 : 0, b.active === false ? 0 : 1, id);
     if (b.password) {

@@ -121,6 +121,13 @@ for (const t of ['voucher_lines', 'journal']) for (const c of ['debit_partner_id
 addCol('items', 'wh_id', 'INTEGER');
 addCol('voucher_lines', 'months', 'INTEGER');
 addCol('users', 'must_change', 'INTEGER DEFAULT 0');
+// Tự đăng ký: status = active | pending (chờ duyệt) | rejected (bị từ chối)
+addCol('users', 'status', "TEXT DEFAULT 'active'");
+addCol('users', 'contact', 'TEXT');        // email hoặc số điện thoại người đăng ký tự khai
+addCol('users', 'reg_ip', 'TEXT');
+addCol('users', 'reviewed_by', 'INTEGER');
+addCol('users', 'reviewed_at', 'TEXT');
+addCol('users', 'review_note', 'TEXT');
 addCol('audit_log', 'ip', 'TEXT');
 for (const c of ['voucher_id', 'line_no', 'line_id']) addCol('assets', c, 'INTEGER');
 // dữ liệu cũ: chép đối tượng chung sang vế phù hợp

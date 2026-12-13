@@ -42,7 +42,7 @@ function shell(active, content) {
     <div class="grp">Tài sản</div>${L('/cat/assets', 'TSCĐ, CCDC, CP trả trước')}${L('/khauhao', 'Khấu hao, phân bổ')}
     <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
-    ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${L('/password', 'Đổi mật khẩu')}
+    ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Đổi mật khẩu')}
   </nav><div class="side-mask" id="sidemask"></div><div><div class="top">
     <button id="menubtn" class="menubtn" aria-label="Mở menu">☰</button>
     <select id="cosel">${opts(S.me.companies, 'id', c => `${c.name}${c.tax_code ? ' – ' + c.tax_code : ''} (${c.regime})`, S.cid, S.me.companies.length ? undefined : '— Chưa có doanh nghiệp —')}</select>
@@ -64,6 +64,7 @@ const on = (re, fn) => routes.push([re, fn]);
 async function route() {
   const h = location.hash.slice(1) || '/';
   try {
+    if (h === '/register') return renderRegister();
     if (h !== '/login' && !S.me) {
       try { S.me = await api('GET', '/me'); } catch { return renderLogin(); }
       if (!S.me.companies.some(c => c.id === S.cid)) S.cid = S.me.companies[0]?.id || null;
@@ -84,9 +85,34 @@ function renderLogin() {
     <div style="margin-bottom:10px"><label>Tên đăng nhập</label><input id="u" autofocus></div>
     <div style="margin-bottom:6px"><label>Mật khẩu</label><input id="p" type="password" autocomplete="current-password"></div>
     <div style="margin-bottom:14px"><label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="showp"> Hiện mật khẩu (dùng khi gõ qua Remote Desktop)</label></div>
-    <button class="pri" id="go" style="width:100%">Đăng nhập</button></div>`;
+    <button class="pri" id="go" style="width:100%">Đăng nhập</button>
+    <p class="login-alt">Chưa có tài khoản? <a href="#/register">Đăng ký tài khoản</a></p></div>`;
   const go = async () => { try { await api('POST', '/login', { username: $('#u').value, password: $('#p').value }); S.me = null; location.hash = '#/'; route(); } catch (e) { toast(e.message, true); } };
   $('#go').onclick = go; $('#showp').onchange = e => $('#p').type = e.target.checked ? 'text' : 'password'; $('#p').onkeydown = e => { if (e.key === 'Enter') go(); };
+}
+
+function renderRegister() {
+  const F = (id, lab, attrs = '', hint = '') => `<div style="margin-bottom:10px"><label for="${id}">${lab}</label><input id="${id}" ${attrs}>${hint ? `<small class="mut">${hint}</small>` : ''}</div>`;
+  $('#app').innerHTML = `<div class="login card"><img class="login-logo" src="/logo.png" alt="Logo ATA"><h1>Đăng ký tài khoản</h1><p class="mut login-sub">Tài khoản sẽ được quản lý duyệt trước khi sử dụng</p>
+    <div id="regf">${F('r_n', 'Họ và tên', 'autocomplete="name" autofocus')}
+    ${F('r_u', 'Tên đăng nhập', 'autocomplete="username" autocapitalize="none"', 'Chữ không dấu, số, dấu chấm, viết liền, ví dụ: nguyenvana')}
+    ${F('r_c', 'Email hoặc số điện thoại', 'autocomplete="email"', 'Để quản lý liên hệ khi duyệt')}
+    ${F('r_p', 'Mật khẩu', 'type="password" autocomplete="new-password"', 'Tối thiểu 8 ký tự, gồm cả chữ và số')}
+    ${F('r_p2', 'Nhập lại mật khẩu', 'type="password" autocomplete="new-password"')}
+    <input id="r_w" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px">
+    <div style="margin-bottom:14px"><label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="showp"> Hiện mật khẩu</label></div>
+    <button class="pri" id="reg" style="width:100%">Gửi đăng ký</button></div>
+    <p class="login-alt"><a href="#/login">← Quay lại đăng nhập</a></p></div>`;
+  $('#showp').onchange = e => { $('#r_p').type = $('#r_p2').type = e.target.checked ? 'text' : 'password'; };
+  $('#reg').onclick = async () => {
+    const b = { full_name: $('#r_n').value, username: $('#r_u').value, contact: $('#r_c').value, password: $('#r_p').value, password2: $('#r_p2').value, website: $('#r_w').value };
+    if (b.password !== b.password2) return toast('Hai lần nhập mật khẩu không khớp', true);
+    $('#reg').disabled = true;
+    try {
+      await api('POST', '/register', b);
+      $('#regf').innerHTML = `<div class="reg-ok"><b>Đã gửi đăng ký.</b><p>Tài khoản <b>${esc(b.username.trim().toLowerCase())}</b> đang <b>chờ duyệt</b>. Khi quản lý duyệt xong, anh/chị đăng nhập bằng tên đăng nhập và mật khẩu vừa đặt.</p></div>`;
+    } catch (e) { toast(e.message, true); $('#reg').disabled = false; }
+  };
 }
 
 // ---------------- Tổng quan ----------------
@@ -599,6 +625,39 @@ on(/^\/admin$/, async () => {
       <button class="pri" id="pf_s" style="margin-top:10px">Lưu phân quyền</button>`;
     $('#pf_s').onclick = async () => { try { await api('PUT', '/admin/users/' + u.id, { full_name: $('#pf_n').value, password: $('#pf_p').value, is_admin: $('#pf_a').checked, active: $('#pf_on').checked, memberships: $$('[data-c]').map(s => ({ company_id: +s.dataset.c, role: s.value })) }); toast('Đã lưu'); route(); } catch (e) { toast(e.message, true); } };
     el.scrollIntoView();
+  });
+});
+// ---------------- Duyệt tài khoản tự đăng ký ----------------
+const ROLE_N = { quanly: 'Quản lý (toàn quyền DN)', ketoan: 'Kế toán (nhập liệu)', xem: 'Chỉ xem' };
+on(/^\/duyet$/, async () => {
+  if (!S.me.user.can_approve) { location.hash = '#/'; return; }
+  const d = await api('GET', '/approvals');
+  S.me.pending = d.pending.length;
+  const st = { active: '<span class="tag">Đã duyệt</span>', rejected: '<span class="tag warn">Từ chối</span>', pending: '<span class="tag">Chờ duyệt</span>' };
+  page('/duyet', `<h1>Duyệt tài khoản đăng ký</h1>
+    <p class="mut">Người dùng tự đăng ký ở trang đăng nhập. Kiểm tra đúng người (gọi điện/nhắn tin theo thông tin liên hệ) trước khi duyệt. ${S.me.user.is_admin ? '' : 'Anh/chị chỉ giao được doanh nghiệp mình quản lý, quyền Kế toán hoặc Chỉ xem.'}</p>
+    <h2>Đang chờ duyệt (${d.pending.length})</h2>
+    ${d.pending.length ? d.pending.map(u => `<div class="card" data-p="${u.id}">
+      <div class="row" style="gap:18px"><div><span class="mut">Họ tên</span><br><b>${esc(u.full_name)}</b></div><div><span class="mut">Tên đăng nhập</span><br><b>${esc(u.username)}</b></div><div><span class="mut">Liên hệ</span><br>${esc(u.contact)}</div><div><span class="mut">Thời gian đăng ký</span><br>${esc(localTime(u.created_at))}</div><div><span class="mut">IP</span><br>${esc(u.reg_ip || '')}</div></div>
+      <div class="row" style="margin-top:10px;gap:8px;align-items:end"><div style="flex:0 0 260px"><label>Quyền áp cho các DN được chọn</label><select data-role>${d.roles.map(r => `<option value="${r}" ${r === 'ketoan' ? 'selected' : ''}>${ROLE_N[r]}</option>`).join('')}</select></div>
+      <label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" data-all> Chọn tất cả doanh nghiệp</label></div>
+      <div class="co-pick">${d.companies.map(c => `<label><input type="checkbox" data-co="${c.id}"> ${esc(c.name)}${c.tax_code ? ' <span class="mut">– ' + esc(c.tax_code) + '</span>' : ''}</label>`).join('') || '<span class="mut">Chưa có doanh nghiệp nào</span>'}</div>
+      <div class="row" style="margin-top:10px;gap:8px"><button class="pri" data-ok>Duyệt</button><input data-why placeholder="Lý do từ chối (không bắt buộc)" style="max-width:280px"><button class="danger" data-no>Từ chối</button></div>
+    </div>`).join('') : '<div class="card mut">Không có yêu cầu nào đang chờ duyệt.</div>'}
+    <h2>Đã xử lý gần đây</h2><div class="card"><table><tr><th>Thời gian</th><th>Tên đăng nhập</th><th>Họ tên</th><th>Liên hệ</th><th>Kết quả</th><th>Người xử lý</th><th>Ghi chú</th></tr>
+    ${d.recent.map(u => tr([esc(localTime(u.reviewed_at)), esc(u.username), esc(u.full_name), esc(u.contact || ''), st[u.status] || esc(u.status), esc(u.reviewer || ''), esc(u.review_note || '')])).join('') || '<tr><td colspan="7" class="mut">Chưa có</td></tr>'}</table></div>`);
+  $$('[data-p]').forEach(card => {
+    const id = card.dataset.p;
+    $('[data-all]', card).onchange = e => $$('[data-co]', card).forEach(x => x.checked = e.target.checked);
+    $('[data-ok]', card).onclick = async () => {
+      const role = $('[data-role]', card).value, ms = $$('[data-co]', card).filter(x => x.checked).map(x => ({ company_id: +x.dataset.co, role }));
+      if (!ms.length) return toast('Chọn ít nhất 1 doanh nghiệp', true);
+      try { await api('POST', `/approvals/${id}/approve`, { memberships: ms }); toast('Đã duyệt tài khoản'); route(); } catch (e) { toast(e.message, true); }
+    };
+    $('[data-no]', card).onclick = async () => {
+      if (!confirm('Từ chối yêu cầu đăng ký này?')) return;
+      try { await api('POST', `/approvals/${id}/reject`, { reason: $('[data-why]', card).value }); toast('Đã từ chối'); route(); } catch (e) { toast(e.message, true); }
+    };
   });
 });
 on(/^\/password$/, async () => {
