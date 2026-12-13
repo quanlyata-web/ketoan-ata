@@ -859,4 +859,16 @@ function dashboard(companyId, from, to) {
   };
 }
 
-module.exports = { run, bookList, dashboard };
+// Tổng hợp một DN cho báo cáo nhiều khách hàng (B7): doanh thu, lợi nhuận, thuế phát sinh trong kỳ, tiền, công nợ
+function summary(companyId, from, to) {
+  const c = new Ctx(companyId), d = dashboard(companyId, from, to);
+  let vat;
+  if (c.company.vat_method === 'KT') { const rs = c.period(from, to); vat = rs.filter(r => r.kind === 'vat_out').reduce((s, r) => s + r.amount, 0) - rs.filter(r => r.kind === 'vat_in').reduce((s, r) => s + r.amount, 0); }
+  else vat = vatDirect(c, from, to);
+  const cit = c.company.regime === 'TT24' ? 0 : citCalc(c, from, to);
+  const q = db.prepare(`SELECT COUNT(*) n, MAX(date) last, SUM(CASE WHEN type='BAN' THEN 1 ELSE 0 END) ban, SUM(CASE WHEN type='MUA' THEN 1 ELSE 0 END) mua FROM vouchers WHERE company_id=? AND date BETWEEN ? AND ?`).get(companyId, from, to);
+  const last = db.prepare('SELECT MAX(date) d, MAX(created_at) c FROM vouchers WHERE company_id=?').get(companyId);
+  return { ...d, thue_gtgt: r0(vat), thue_tn: r0(cit), so_ct: q.n, so_ban: q.ban || 0, so_mua: q.mua || 0, ct_cuoi: last.d, nhap_cuoi: last.c };
+}
+
+module.exports = { run, bookList, dashboard, summary };

@@ -175,6 +175,20 @@ app.post('/api/me/2fa/disable', wrap(req => {
   if (u.totp_on && !TOTP.check(u.totp_secret, req.body.otp)) throw new Error('Mã OTP không đúng');
   TOTP.disable(u.id); audit(null, u.id, 'Tắt xác thực 2 lớp', u.username, req.ip); return { ok: true };
 }));
+// ---------- Báo cáo tổng hợp nhiều khách hàng (B7) ----------
+app.get('/api/summary', wrap(req => {
+  const from = req.query.from || `${new Date().getFullYear()}-01-01`, to = req.query.to || `${new Date().getFullYear()}-12-31`;
+  const list = req.user.is_admin ? db.prepare('SELECT c.*, NULL role FROM companies c ORDER BY c.name').all()
+    : db.prepare('SELECT c.*, m.role FROM companies c JOIN memberships m ON m.company_id=c.id WHERE m.user_id=? ORDER BY c.name').all(req.user.id);
+  const today = new Date().toISOString().slice(0, 10);
+  const users = Object.fromEntries(db.prepare('SELECT id, username, full_name FROM users').all().map(u => [u.id, u.full_name || u.username]));
+  return list.map(c => {
+    let s = {}; try { s = R.summary(c.id, from, to); } catch (e) { s = { error: e.message }; }
+    const t = db.prepare(`SELECT COALESCE(SUM(CASE WHEN status IN ('todo','doing','waiting','review') AND due_date<? THEN 1 ELSE 0 END),0) qua_han,
+      COALESCE(SUM(CASE WHEN status IN ('todo','doing','waiting','review') THEN 1 ELSE 0 END),0) mo, MIN(CASE WHEN status IN ('todo','doing','waiting','review') THEN due_date END) han_gan FROM tasks WHERE company_id=?`).get(today, c.id);
+    return { id: c.id, name: c.name, tax_code: c.tax_code, regime: c.regime, group: c.tt58_group, vat_method: c.vat_method, locked_until: c.locked_until, staff: users[c.staff_id] || '', reviewer: users[c.reviewer_id] || '', ...s, viec_mo: t.mo, viec_qua_han: t.qua_han, han_gan: t.han_gan };
+  });
+}));
 app.post('/api/me/password', wrap(req => {
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
   if (!verify(String(req.body.old || ''), u.password_hash)) throw new Error('Mật khẩu cũ không đúng');

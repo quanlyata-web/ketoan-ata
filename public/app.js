@@ -34,6 +34,7 @@ function shell(active, content) {
   return `<div class="layout"><nav class="side">
     <div class="brand"><img src="/logo.png" alt="ATA"><span>Kế toán ATA<small>Phần mềm kế toán đa chế độ</small></span></div>
     ${L('/congviec', `Công việc, hạn nộp${S.me.tasks?.overdue ? ` <span class="badge red" title="Việc của anh/chị đã quá hạn">${S.me.tasks.overdue}</span>` : ''}${S.me.tasks?.soon ? ` <span class="badge" title="Đến hạn trong 7 ngày">${S.me.tasks.soon}</span>` : ''}`)}
+    ${S.me.user.is_admin || S.me.companies.length > 1 ? L('/tonghop', 'Tổng hợp khách hàng') : ''}
     ${m ? `${L('/', 'Tổng quan')}
     <div class="grp">Chứng từ</div>
     ${L('/hachtoan/BR', 'Hóa đơn BR')}${L('/hachtoan/MV', 'Hóa đơn MV')}${L('/hachtoan/KHAC', 'Nghiệp vụ khác')}${L('/hachtoan/KC', 'Kết chuyển KQKD')}
@@ -894,6 +895,37 @@ async function inPhieu(q, single) {
 const QP = { kinds: 'PT,PC,NK,XK' };
 on(/^\/inphieu$/, async () => inPhieu({ from: Q.from, to: Q.to, kinds: QP.kinds }));
 on(/^\/inphieu\/(\d+)$/, async (vid) => inPhieu({ vid }, true));
+
+// ---------------- Tổng hợp nhiều khách hàng ----------------
+let SQ = { staff: '', sort: 'name' };
+on(/^\/tonghop$/, async () => {
+  const d = await api('GET', `/summary?from=${Q.from}&to=${Q.to}`);
+  const staffs = [...new Set(d.map(x => x.staff).filter(Boolean))].sort();
+  let rows = d.filter(x => !SQ.staff || (SQ.staff === '-' ? !x.staff : x.staff === SQ.staff));
+  const SORT = { name: (a, b) => a.name.localeCompare(b.name), doanh_thu: (a, b) => (b.doanh_thu || 0) - (a.doanh_thu || 0), qua_han: (a, b) => b.viec_qua_han - a.viec_qua_han || (a.han_gan || '9').localeCompare(b.han_gan || '9'), so_ct: (a, b) => (b.so_ct || 0) - (a.so_ct || 0) };
+  rows = rows.sort(SORT[SQ.sort] || SORT.name);
+  const sum = f => rows.reduce((s, x) => s + (+x[f] || 0), 0);
+  const today = new Date().toISOString().slice(0, 10);
+  page('/tonghop', `<h1>Tổng hợp các khách hàng</h1><p class="mut">Số liệu từng doanh nghiệp trong kỳ đã chọn: doanh thu, lợi nhuận, thuế phát sinh (tạm tính), số chứng từ, tình trạng hồ sơ. Bấm tên DN để chuyển sang làm việc với DN đó.</p>
+    <div class="toolbar">${periodPicker()}<div><label>Nhân viên phụ trách</label><select id="s_st"><option value="">Tất cả</option><option value="-" ${SQ.staff === '-' ? 'selected' : ''}>Chưa giao</option>${staffs.map(s => `<option ${SQ.staff === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
+    <div><label>Sắp xếp</label><select id="s_so">${[['name', 'Tên DN'], ['qua_han', 'Hồ sơ quá hạn'], ['doanh_thu', 'Doanh thu'], ['so_ct', 'Số chứng từ']].map(([k, n]) => `<option value="${k}" ${SQ.sort === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div><button id="ref" class="pri">Xem</button><button id="s_x">Xuất Excel</button></div>
+    <div class="row" style="gap:12px;margin-bottom:12px">${[['Số DN', rows.length, ''], ['Tổng doanh thu', fmt0(sum('doanh_thu')), ''], ['Thuế GTGT phát sinh', fmt0(sum('thue_gtgt')), ''], ['Thuế TNDN/TNCN tạm tính', fmt0(sum('thue_tn')), ''], ['Hồ sơ quá hạn', sum('viec_qua_han'), sum('viec_qua_han') ? 'color:var(--err)' : '']].map(([a, b, st]) => `<div class="card" style="flex:1;min-width:150px;margin:0"><div class="mut">${a}</div><div style="font-size:22px;font-weight:700;${st}">${b}</div></div>`).join('')}</div>
+    <div class="card" style="overflow-x:auto"><table id="s_t"><tr><th>Doanh nghiệp</th><th>Chế độ</th><th>Phụ trách</th><th class="n">Doanh thu</th><th class="n">Lợi nhuận</th><th class="n">Thuế GTGT</th><th class="n">Thuế TNDN / TNCN</th><th class="n">Tiền cuối kỳ</th><th class="n">Phải thu</th><th class="n">Phải trả</th><th class="n">Số CT</th><th>CT cuối</th><th>Khóa sổ đến</th><th>Hồ sơ</th></tr>
+    ${rows.map(x => `<tr><td><a href="#" data-co="${x.id}">${esc(x.name)}</a><br><small class="mut">${esc(x.tax_code || '')}</small></td><td>${esc(x.regime)}${x.group ? ' N' + x.group : ''}</td><td>${esc(x.staff)}</td>
+      ${x.error ? `<td colspan="7" class="mut">${esc(x.error)}</td>` : `<td class="n">${fmt(x.doanh_thu)}</td><td class="n">${fmt(x.loi_nhuan)}</td><td class="n">${fmt(x.thue_gtgt)}</td><td class="n">${fmt(x.thue_tn)}</td><td class="n">${fmt(x.tien)}</td><td class="n">${fmt(x.phai_thu)}</td><td class="n">${fmt(x.phai_tra)}</td>`}
+      <td class="n">${x.so_ct ?? ''}</td><td class="c">${dvn(x.ct_cuoi || '')}</td><td class="c">${dvn(x.locked_until || '')}</td>
+      <td>${x.viec_qua_han ? `<span class="tag warn">${x.viec_qua_han} quá hạn</span> ` : ''}${x.viec_mo ? `<small class="mut">${x.viec_mo} việc mở${x.han_gan && x.han_gan >= today ? ', hạn gần ' + dvn(x.han_gan) : ''}</small>` : '<span class="tag req">Xong</span>'}</td></tr>`).join('') || '<tr><td colspan="14" class="c mut">Chưa có doanh nghiệp</td></tr>'}
+    ${rows.length ? tr([['Tổng cộng', '', 3], N(sum('doanh_thu')), N(sum('loi_nhuan')), N(sum('thue_gtgt')), N(sum('thue_tn')), N(sum('tien')), N(sum('phai_thu')), N(sum('phai_tra')), [sum('so_ct'), 'n'], ['', '', 3]], 'b') : ''}</table>
+    <p class="mut">Thuế GTGT: DN khấu trừ = thuế đầu ra trừ thuế đầu vào được khấu trừ phát sinh trong kỳ (chưa trừ số còn được khấu trừ kỳ trước); DN trực tiếp, hộ kinh doanh = tỷ lệ % trên doanh thu. Thuế TNDN/TNCN là số tạm tính theo chế độ của DN.</p></div>`);
+  bindPeriod(() => route());
+  $('#s_st').onchange = e => { SQ.staff = e.target.value; route(); };
+  $('#s_so').onchange = e => { SQ.sort = e.target.value; route(); };
+  $$('[data-co]').forEach(a => a.onclick = async e => { e.preventDefault(); S.cid = +a.dataset.co; localStorage.setItem('cid', S.cid); await loadMeta(); location.hash = '#/'; route(); });
+  $('#s_x').onclick = () => {
+    const html = `<html><head><meta charset="utf-8"></head><body><h3>Tổng hợp các khách hàng từ ${dvn(Q.from)} đến ${dvn(Q.to)}</h3>${$('#s_t').outerHTML.replace(/<a [^>]*>|<\/a>/g, '')}</body></html>`;
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + html], { type: 'application/vnd.ms-excel' })); a.download = `TongHopKhachHang_${Q.from}_${Q.to}.xls`; a.click();
+  };
+});
 
 // ---------------- Rà soát sai sót ----------------
 on(/^\/ruasoat$/, async () => {
