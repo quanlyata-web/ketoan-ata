@@ -7,6 +7,7 @@ const { db, tx } = require('./src/db');
 const { REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES } = require('./src/charts');
 const P = require('./src/posting');
 const R = require('./src/reports');
+const TK = require('./src/tasks');
 
 const app = express();
 // Chạy sau reverse proxy (Caddy/Nginx, HTTPS): đặt TRUST_PROXY=1 để nhận đúng IP và giao thức
@@ -120,7 +121,7 @@ app.post('/api/logout', (req, res) => { if (req.cookies.sid) db.prepare('DELETE 
 app.use('/api', auth);
 
 // Nhật ký thao tác: ghi mọi thao tác thêm/sửa/xóa thành công
-const ENT = { vouchers: 'chứng từ', partners: 'đối tượng', items: 'vật tư hàng hóa', cash_accounts: 'quỹ/ngân hàng', business_lines: 'ngành nghề', warehouses: 'kho', cost_objects: 'đối tượng THCP', accounts: 'tài khoản', assets: 'tài sản', depreciation: 'khấu hao, phân bổ', closing: 'kết chuyển', openings: 'số dư đầu kỳ', settings: 'thông tin doanh nghiệp', users: 'người dùng', companies: 'doanh nghiệp', password: 'mật khẩu', lock: 'khóa sổ' };
+const ENT = { vouchers: 'chứng từ', partners: 'đối tượng', items: 'vật tư hàng hóa', cash_accounts: 'quỹ/ngân hàng', business_lines: 'ngành nghề', warehouses: 'kho', cost_objects: 'đối tượng THCP', accounts: 'tài khoản', assets: 'tài sản', depreciation: 'khấu hao, phân bổ', closing: 'kết chuyển', openings: 'số dư đầu kỳ', settings: 'thông tin doanh nghiệp', tasks: 'công việc', users: 'người dùng', companies: 'doanh nghiệp', password: 'mật khẩu', lock: 'khóa sổ' };
 const VERB = { POST: 'Thêm', PUT: 'Sửa', DELETE: 'Xóa' };
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET' || req.path === '/logout') return next();
@@ -147,7 +148,7 @@ app.get('/api/me', wrap(req => {
     : db.prepare('SELECT c.id, c.name, c.tax_code, c.regime, m.role FROM companies c JOIN memberships m ON m.company_id=c.id WHERE m.user_id=? ORDER BY c.name').all(req.user.id);
   const approve = approverCompanies(req.user);
   const pending = approve ? db.prepare("SELECT COUNT(*) n FROM users WHERE status='pending'").get().n : 0;
-  return { user: { ...req.user, can_approve: !!approve }, companies, regimes: REGIMES_PUBLIC, pending };
+  return { user: { ...req.user, can_approve: !!approve }, companies, regimes: REGIMES_PUBLIC, pending, tasks: TK.myCounts(req.user) };
 }));
 const REGIMES_PUBLIC = Object.fromEntries(Object.entries(REGIMES).map(([k, v]) => [k, { name: v.name, ready: v.ready, accounts_visible: v.accounts_visible }]));
 
@@ -201,6 +202,20 @@ app.post('/api/approvals/:id/reject', approverOnly, wrap(req => {
   return { ok: true };
 }));
 
+// ---------- Công việc, hạn nộp hồ sơ (mọi DN được phân quyền) ----------
+app.get('/api/tasks', wrap(req => TK.list(req.user, req.query)));
+app.post('/api/tasks', wrap(req => TK.create(req.user, req.body || {})));
+app.put('/api/tasks/:id', wrap(req => {
+  const r = TK.update(req.user, +req.params.id, req.body || {});
+  req._audited = 1; audit(r.task.company_id, req.user.id, 'Cập nhật công việc', `${r.task.title}: ${TK.STATUS[r.status]}`, req.ip);
+  return { ok: true };
+}));
+app.delete('/api/tasks/:id', wrap(req => {
+  const r = TK.remove(req.user, +req.params.id);
+  req._audited = 1; audit(r.task.company_id, req.user.id, 'Xóa công việc', r.task.title, req.ip);
+  return { ok: true };
+}));
+
 // ---------- Quản trị hệ thống ----------
 app.get('/api/admin/users', adminOnly, wrap(() => {
   const users = db.prepare('SELECT id, username, full_name, is_admin, active, contact FROM users WHERE status=\'active\' ORDER BY username').all();
@@ -244,7 +259,7 @@ function seedCompany(cid, regime) {
   const bl = db.prepare('INSERT INTO business_lines (company_id, name, vat_pct, cit_pct) VALUES (?,?,?,?)');
   for (const [n, v, c] of DEFAULT_LINES) bl.run(cid, n, v, c);
 }
-const COMPANY_FIELDS = ['name', 'tax_code', 'address', 'legal_rep', 'chief_accountant', 'regime', 'tt58_group', 'vat_method', 'cit_method', 'cit_rate', 'start_date'];
+const COMPANY_FIELDS = ['name', 'tax_code', 'address', 'legal_rep', 'chief_accountant', 'regime', 'tt58_group', 'vat_method', 'cit_method', 'cit_rate', 'start_date', 'vat_period', 'pit_period', 'annual_tasks'];
 function normCompany(b) {
   const o = {}; for (const f of COMPANY_FIELDS) o[f] = b[f] ?? null;
   if (!o.name) throw new Error('Nhập tên doanh nghiệp');
@@ -256,16 +271,40 @@ function normCompany(b) {
     o.cit_method = [2, 4].includes(o.tt58_group) ? 'TN' : 'TL';
   } else { o.tt58_group = null; o.vat_method = o.vat_method || 'KT'; o.cit_method = 'TN'; }
   o.cit_rate = o.cit_rate === null || o.cit_rate === '' ? 15 : +o.cit_rate;
+  o.vat_period = ['M', 'Q'].includes(o.vat_period) ? o.vat_period : (o.vat_period === '' ? '' : 'Q');
+  o.pit_period = ['M', 'Q'].includes(o.pit_period) ? o.pit_period : '';
+  o.annual_tasks = o.annual_tasks === null ? 1 : (+o.annual_tasks ? 1 : 0);
   o.start_date = o.start_date || (o.regime === 'TT200' ? '2025-01-01' : '2027-01-01');
   const maxD = REGIMES[o.regime].max_date;
   if (maxD && o.start_date > maxD) throw new Error(`${REGIMES[o.regime].name}. Ngày bắt đầu hạch toán không được sau ${maxD.split('-').reverse().join('/')}; từ năm 2026 chọn TT 99/2025/TT-BTC.`);
   return o;
 }
+// Nhân viên phụ trách, người kiểm tra của DN. Quản trị chọn được mọi người dùng (tự cấp quyền Kế toán nếu chưa có);
+// quản lý DN chỉ chọn trong số người đã được phân quyền Quản lý / Kế toán ở DN này.
+function setStaff(user, c, b) {
+  if (b.staff_id === undefined && b.reviewer_id === undefined) return;
+  const pick = f => (b[f] === undefined ? c[f] : (+b[f] || null));
+  const staff = pick('staff_id'), reviewer = pick('reviewer_id');
+  for (const uid of [staff, reviewer]) {
+    if (!uid) continue;
+    const u = db.prepare("SELECT id, is_admin FROM users WHERE id=? AND active=1 AND status='active'").get(uid);
+    if (!u) throw new Error('Người dùng được chọn không tồn tại hoặc đã bị khóa');
+    if (u.is_admin) continue;
+    const m = db.prepare('SELECT role FROM memberships WHERE user_id=? AND company_id=?').get(uid, c.id);
+    if (!m || m.role === 'xem') {
+      if (!user.is_admin) throw new Error('Người được chọn chưa có quyền Kế toán hoặc Quản lý ở DN này. Nhờ quản trị phân quyền trước.');
+      db.prepare("INSERT OR REPLACE INTO memberships VALUES (?,?,'ketoan')").run(uid, c.id);
+    }
+  }
+  db.prepare('UPDATE companies SET staff_id=?, reviewer_id=? WHERE id=?').run(staff, reviewer, c.id);
+  TK.reassignOnStaffChange(c.id, c.staff_id, staff);
+}
 app.post('/api/admin/companies', adminOnly, wrap(req => {
   const o = normCompany(req.body);
   return tx(() => {
     const r = db.prepare(`INSERT INTO companies (${COMPANY_FIELDS.join(',')}) VALUES (${COMPANY_FIELDS.map(() => '?').join(',')})`).run(...COMPANY_FIELDS.map(f => o[f]));
-    const id = Number(r.lastInsertRowid); seedCompany(id, o.regime); return { id };
+    const id = Number(r.lastInsertRowid); seedCompany(id, o.regime);
+    setStaff(req.user, { id, staff_id: null, reviewer_id: null }, req.body); return { id };
   });
 }));
 app.delete('/api/admin/companies/:id', adminOnly, wrap(req => {
@@ -302,6 +341,9 @@ co.get('/meta', wrap(req => ({
   types: P.TYPE_NAMES, thu: P.THU_PURPOSES, chi: P.CHI_PURPOSES, cp_groups: CP_GROUPS, map: mapFor(req.company.regime), books: R.bookList(req.company),
 })));
 
+co.get('/members', wrap(req => req.user.is_admin
+  ? db.prepare("SELECT id, username, full_name, is_admin FROM users WHERE active=1 AND status='active' ORDER BY full_name, username").all()
+  : TK.assignableUsers(req.user, [cid(req)])));
 co.put('/settings', managerOnly, wrap(req => {
   const o = normCompany({ ...req.company, ...req.body });
   if (o.regime !== req.company.regime) {
@@ -311,7 +353,10 @@ co.put('/settings', managerOnly, wrap(req => {
     const ins = db.prepare('INSERT INTO accounts VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET name=excluded.name');
     for (const [code, name, parent, nature] of REGIMES[o.regime].chart) ins.run(cid(req), code, name, parent, nature);
   }
-  db.prepare(`UPDATE companies SET ${COMPANY_FIELDS.map(f => f + '=?').join(',')} WHERE id=?`).run(...COMPANY_FIELDS.map(f => o[f]), cid(req));
+  tx(() => {
+    db.prepare(`UPDATE companies SET ${COMPANY_FIELDS.map(f => f + '=?').join(',')} WHERE id=?`).run(...COMPANY_FIELDS.map(f => o[f]), cid(req));
+    setStaff(req.user, req.company, req.body);
+  });
   return { ok: true };
 }));
 co.put('/lock', managerOnly, wrap(req => {

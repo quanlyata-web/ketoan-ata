@@ -96,6 +96,10 @@ tr.click:hover td { background: #f0fdfa; cursor: pointer; }
 .reg-ok { background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 8px; padding: 12px 14px; }
 .reg-ok p { margin: 6px 0 0; }
 .badge { display: inline-block; min-width: 18px; padding: 0 6px; margin-left: 4px; border-radius: 9px; background: #f59e0b; color: #fff; font-size: 12px; text-align: center; line-height: 18px; }
+.badge.red { background: var(--err); }
+table.tasks td { vertical-align: middle; } table.tasks select, table.tasks input { padding: 5px 8px; }
+table.tasks tr.late td { background: #fff5f4; } table.tasks tr.soon td { background: #fffbeb; }
+select.st.blue { color: #1d4ed8; } select.st.amber { color: #b45309; } select.st.violet { color: #6d28d9; } select.st.green { color: var(--ok); } select.st.grey { color: var(--mut); }
 .co-pick { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 8px; max-height: 220px; overflow: auto; }
 .co-pick label { display: flex; gap: 6px; align-items: center; font-size: 14px; }
 
