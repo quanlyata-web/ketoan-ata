@@ -44,7 +44,7 @@ function shell(active, content) {
     <div class="grp">Tài sản</div>${L('/cat/assets', 'TSCĐ, CCDC, CP trả trước')}${L('/khauhao', 'Khấu hao, phân bổ')}
     <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}${L('/inphieu', 'In phiếu thu, chi, nhập, xuất')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tokhai', 'Tờ khai thuế GTGT')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
-    ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Đổi mật khẩu')}
+    ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Mật khẩu, bảo mật 2 lớp')}
   </nav><div class="side-mask" id="sidemask"></div><div><div class="top">
     <button id="menubtn" class="menubtn" aria-label="Mở menu">☰</button>
     <select id="cosel">${opts(S.me.companies, 'id', c => `${c.name}${c.tax_code ? ' – ' + c.tax_code : ''} (${c.regime})`, S.cid, S.me.companies.length ? undefined : '— Chưa có doanh nghiệp —')}</select>
@@ -89,7 +89,16 @@ function renderLogin() {
     <div style="margin-bottom:14px"><label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="showp"> Hiện mật khẩu (dùng khi gõ qua Remote Desktop)</label></div>
     <button class="pri" id="go" style="width:100%">Đăng nhập</button>
     <p class="login-alt">Chưa có tài khoản? <a href="#/register">Đăng ký tài khoản</a></p></div>`;
-  const go = async () => { try { await api('POST', '/login', { username: $('#u').value, password: $('#p').value }); S.me = null; location.hash = '#/'; route(); } catch (e) { toast(e.message, true); } };
+  const go = async () => {
+    try {
+      const r = await api('POST', '/login', { username: $('#u').value, password: $('#p').value, otp: $('#otp')?.value || undefined });
+      if (r.need_otp) {
+        if (!$('#otp')) { $('#go').insertAdjacentHTML('beforebegin', `<div style="margin-bottom:14px"><label>Mã xác thực 6 số trên ứng dụng Authenticator</label><input id="otp" inputmode="numeric" autocomplete="one-time-code" maxlength="11" placeholder="123456"><small class="mut">Mất điện thoại: nhập một mã dự phòng (dạng xxxxx-xxxxx).</small></div>`); $('#otp').onkeydown = e => { if (e.key === 'Enter') go(); }; }
+        $('#otp').focus(); return;
+      }
+      S.me = null; location.hash = '#/'; route();
+    } catch (e) { toast(e.message, true); }
+  };
   $('#go').onclick = go; $('#showp').onchange = e => $('#p').type = e.target.checked ? 'text' : 'password'; $('#p').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
 
@@ -816,7 +825,7 @@ on(/^\/tokhai$/, async () => {
     <div><label>${TK.kind === 'Q' ? 'Tháng bất kỳ trong quý' : 'Tháng'}</label><input type="month" id="tk_m" value="${TK.month}"></div>
     <div><label>Lần nộp</label><select id="tk_l"><option value="0">Lần đầu</option>${[1, 2, 3, 4, 5].map(i => `<option value="${i}" ${+TK.lan === i ? 'selected' : ''}>Bổ sung lần ${i}</option>`).join('')}</select></div>
     <div><label>Mã CQT nơi nộp</label><input id="tk_c" value="${esc(TK.cqt)}" placeholder="VD: 79xxx" style="width:110px"></div>
-    <span style="flex:1"></span>${Object.keys(TK.ov).length ? '<button id="tk_r">Bỏ số sửa tay</button>' : ''}<button onclick="print()">In tờ khai</button><a class="btn pri" href="/api${C('/vat-return/xml?' + qs())}">Tải XML</a></div>
+    <span style="flex:1"></span>${Object.keys(TK.ov).length ? '<button id="tk_r">Bỏ số sửa tay</button>' : ''}<button id="tk_p">In tờ khai</button><a class="btn pri" href="/api${C('/vat-return/xml?' + qs())}">Tải XML</a></div>
     <div class="card"><div style="text-align:center"><b>TỜ KHAI THUẾ GIÁ TRỊ GIA TĂNG</b><br><i>Mẫu số ${R.form}/GTGT ${f01 ? '(áp dụng đối với người nộp thuế tính thuế theo phương pháp khấu trừ có hoạt động sản xuất kinh doanh)' : '(áp dụng đối với người nộp thuế tính thuế theo phương pháp trực tiếp trên doanh thu)'}</i><br>
     <small>(Ban hành kèm theo Thông tư số 89/2026/TT-BTC của Bộ trưởng Bộ Tài chính)</small><br>[01] Kỳ tính thuế: ${esc(P.label)} (từ ${dvn(P.from)} đến ${dvn(P.to)}) · [02] Lần đầu ${+TK.lan ? '[ ]' : '[X]'} · [03] Bổ sung lần thứ: ${+TK.lan || ''}</div>
     <p>[04] Tên người nộp thuế: <b>${esc(R.company.name)}</b><br>[05] Mã số thuế: <b>${esc(R.company.tax_code || '')}</b></p>
@@ -830,6 +839,7 @@ on(/^\/tokhai$/, async () => {
   $('#tk_m').onchange = e => { if (e.target.value) { TK.month = e.target.value; route(); } };
   $('#tk_l').onchange = e => { TK.lan = +e.target.value; route(); };
   $('#tk_c').onchange = e => { TK.cqt = e.target.value.trim(); route(); };
+  $('#tk_p').onclick = () => print();
   if ($('#tk_r')) $('#tk_r').onclick = () => { TK.ov = {}; route(); };
   $$('[data-ct]').forEach(el => el.onchange = () => { TK.ov[el.dataset.ct] = Math.round(+el.value.replace(/[^\d-]/g, '') || 0); route(); });
   $$('tr[data-id]').forEach(x => x.onclick = () => location.hash = '#/voucher/' + x.dataset.id);
@@ -865,10 +875,11 @@ async function inPhieu(q, single) {
   const sel = (q.kinds || 'PT,PC,NK,XK').split(',');
   page('/inphieu', `<h1 class="noprint">In phiếu thu, chi, nhập kho, xuất kho</h1>
     <div class="toolbar noprint">${single ? `<a class="btn" href="#/voucher/${q.vid}">Quay lại chứng từ</a>` : `${periodPicker()}<div><label>Loại phiếu</label><div style="display:flex;gap:10px;padding-top:6px">${Object.entries(PK).map(([k, n]) => `<label style="display:flex;gap:4px;align-items:center;margin:0"><input type="checkbox" data-pk="${k}" ${sel.includes(k) ? 'checked' : ''}>${n}</label>`).join('')}</div></div><button id="ref">Xem</button>`}
-    <span style="flex:1"></span><button class="pri" onclick="print()" ${ds.length ? '' : 'disabled'}>In ${ds.length} phiếu</button></div>
+    <span style="flex:1"></span><button class="pri" id="pd_p" ${ds.length ? '' : 'disabled'}>In ${ds.length} phiếu</button></div>
     ${ds.length ? '' : `<div class="card mut">${single ? 'Chứng từ này không có thu chi tiền mặt hay nhập, xuất kho nên không có phiếu để in.' : 'Không có phiếu nào trong kỳ đã chọn.'}</div>`}
     <p class="mut noprint">Phiếu thu, chi chỉ lập cho quỹ tiền mặt (giao dịch ngân hàng dùng giấy báo của ngân hàng). Khi in, chọn khổ A4 (phiếu thu, chi có thể chọn A5).</p>
     ${ds.map(d => printDoc(d, co)).join('')}`);
+  $('#pd_p').onclick = () => print();
   if (!single) bindPeriod(() => { QP.kinds = $$('[data-pk]').filter(x => x.checked).map(x => x.dataset.pk).join(','); route(); });
 }
 const QP = { kinds: 'PT,PC,NK,XK' };
@@ -987,7 +998,7 @@ on(/^\/admin$/, async () => {
     <h2>Thêm doanh nghiệp</h2><div class="card">${companyForm({}, users.filter(u => u.active))}<button class="pri" id="addc" style="margin-top:10px">Tạo doanh nghiệp</button></div>
     <h2>Người dùng và phân quyền</h2><div class="card"><div class="row"><div><label>Tên đăng nhập</label><input id="nu"></div><div><label>Họ tên</label><input id="nf"></div><div><label>Mật khẩu</label><input id="np" type="password"></div><div class="sm"><label>Quản trị hệ thống</label><input type="checkbox" id="na"></div><button class="pri" id="addu">Thêm người dùng</button></div></div>
     <div class="card"><table><tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Vai trò</th><th>Doanh nghiệp được phân quyền</th><th></th></tr>
-    ${users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.full_name)}</td><td>${u.is_admin ? 'Quản trị' : 'Người dùng'}${u.active ? '' : ' <span class="tag warn">Đã khóa</span>'}</td><td>${u.is_admin ? '<span class="mut">Tất cả</span>' : u.memberships.map(m => `${esc(S.me.companies.find(c => c.id === m.company_id)?.name || m.company_id)} <span class="tag">${{ quanly: 'Quản lý', ketoan: 'Kế toán', xem: 'Chỉ xem' }[m.role]}</span>`).join('<br>')}</td><td><button data-u="${u.id}">Phân quyền</button></td></tr>`).join('')}</table></div>
+    ${users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.full_name)}</td><td>${u.is_admin ? 'Quản trị' : 'Người dùng'}${u.active ? '' : ' <span class="tag warn">Đã khóa</span>'}${u.totp_on ? ' <span class="tag req" title="Đã bật xác thực 2 lớp">2FA</span>' : ''}</td><td>${u.is_admin ? '<span class="mut">Tất cả</span>' : u.memberships.map(m => `${esc(S.me.companies.find(c => c.id === m.company_id)?.name || m.company_id)} <span class="tag">${{ quanly: 'Quản lý', ketoan: 'Kế toán', xem: 'Chỉ xem' }[m.role]}</span>`).join('<br>')}</td><td><button data-u="${u.id}">Phân quyền</button></td></tr>`).join('')}</table></div>
     <div class="card" id="perm" style="display:none"></div>
     <h2>Nhật ký đăng nhập và thao tác (500 dòng gần nhất)</h2><div class="card" id="aaud" style="max-height:420px;overflow:auto"></div>`);
   api('GET', '/admin/audit').then(a => { $('#aaud').innerHTML = `<table><tr><th>Thời gian</th><th>Người dùng</th><th>Doanh nghiệp</th><th>Thao tác</th><th>Nội dung</th><th>IP</th></tr>${a.map(x => tr([esc(localTime(x.at)), esc(x.username || ''), esc(x.company || ''), x.action === 'Đăng nhập sai' ? '<span class="tag warn">Đăng nhập sai</span>' : esc(x.action), esc(x.detail), esc(x.ip || '')])).join('')}</table>`; }).catch(() => {});
@@ -996,10 +1007,10 @@ on(/^\/admin$/, async () => {
   $('#addu').onclick = async () => { try { await api('POST', '/admin/users', { username: $('#nu').value, full_name: $('#nf').value, password: $('#np').value, is_admin: $('#na').checked }); toast('Đã thêm người dùng'); route(); } catch (e) { toast(e.message, true); } };
   $$('[data-u]').forEach(b => b.onclick = () => {
     const u = users.find(x => x.id == b.dataset.u), el = $('#perm'); el.style.display = '';
-    el.innerHTML = `<h2 style="margin-top:0">Phân quyền: ${esc(u.username)}</h2><div class="row"><div><label>Họ tên</label><input id="pf_n" value="${esc(u.full_name)}"></div><div><label>Đặt lại mật khẩu (bỏ trống nếu không đổi)</label><input id="pf_p" type="password"></div><div class="sm"><label>Quản trị</label><input type="checkbox" id="pf_a" ${u.is_admin ? 'checked' : ''}></div><div class="sm"><label>Đang hoạt động</label><input type="checkbox" id="pf_on" ${u.active ? 'checked' : ''}></div></div>
+    el.innerHTML = `<h2 style="margin-top:0">Phân quyền: ${esc(u.username)}</h2><div class="row"><div><label>Họ tên</label><input id="pf_n" value="${esc(u.full_name)}"></div><div><label>Đặt lại mật khẩu (bỏ trống nếu không đổi)</label><input id="pf_p" type="password"></div><div class="sm"><label>Quản trị</label><input type="checkbox" id="pf_a" ${u.is_admin ? 'checked' : ''}></div><div class="sm"><label>Đang hoạt động</label><input type="checkbox" id="pf_on" ${u.active ? 'checked' : ''}></div>${u.totp_on ? '<div><label>Xác thực 2 lớp</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pf_2fa"> Gỡ 2FA (người dùng mất điện thoại)</label></div>' : ''}</div>
       <table style="margin-top:10px"><tr><th>Doanh nghiệp</th><th>Quyền</th></tr>${S.me.companies.map(c => `<tr><td>${esc(c.name)}</td><td><select data-c="${c.id}"><option value="">Không truy cập</option>${[['quanly', 'Quản lý (toàn quyền DN)'], ['ketoan', 'Kế toán (nhập liệu)'], ['xem', 'Chỉ xem']].map(([k, n]) => `<option value="${k}" ${u.memberships.find(m => m.company_id === c.id)?.role === k ? 'selected' : ''}>${n}</option>`).join('')}</select></td></tr>`).join('')}</table>
       <button class="pri" id="pf_s" style="margin-top:10px">Lưu phân quyền</button>`;
-    $('#pf_s').onclick = async () => { try { await api('PUT', '/admin/users/' + u.id, { full_name: $('#pf_n').value, password: $('#pf_p').value, is_admin: $('#pf_a').checked, active: $('#pf_on').checked, memberships: $$('[data-c]').map(s => ({ company_id: +s.dataset.c, role: s.value })) }); toast('Đã lưu'); route(); } catch (e) { toast(e.message, true); } };
+    $('#pf_s').onclick = async () => { try { await api('PUT', '/admin/users/' + u.id, { full_name: $('#pf_n').value, password: $('#pf_p').value, is_admin: $('#pf_a').checked, active: $('#pf_on').checked, reset_2fa: !!$('#pf_2fa')?.checked, memberships: $$('[data-c]').map(s => ({ company_id: +s.dataset.c, role: s.value })) }); toast('Đã lưu'); route(); } catch (e) { toast(e.message, true); } };
     el.scrollIntoView();
   });
 });
@@ -1036,9 +1047,35 @@ on(/^\/duyet$/, async () => {
     };
   });
 });
+function twoFA() {
+  const el = $('#tfa'), on2 = !!S.me.user.totp_on;
+  el.innerHTML = on2 ? `<p><span class="tag req">Đang bật</span> Mỗi lần đăng nhập cần nhập mã 6 số trên ứng dụng Authenticator của điện thoại.</p>
+      <div class="row"><div><label>Mật khẩu</label><input type="password" id="t_pw"></div><div><label>Mã OTP hiện tại</label><input id="t_otp" inputmode="numeric" maxlength="6"></div><button class="danger" id="t_off">Tắt xác thực 2 lớp</button></div>`
+    : `<p>Bảo vệ tài khoản khi phần mềm mở trên Internet: ngoài mật khẩu, mỗi lần đăng nhập cần nhập mã 6 số đổi sau mỗi 30 giây trên điện thoại. Cài ứng dụng <b>Google Authenticator</b> hoặc <b>Microsoft Authenticator</b> trước.</p>
+      <div class="row"><div><label>Nhập mật khẩu để bắt đầu</label><input type="password" id="t_pw"></div><button class="pri" id="t_set">Bật xác thực 2 lớp</button></div><div id="t_qr"></div>`;
+  if ($('#t_off')) $('#t_off').onclick = async () => { try { await api('POST', '/me/2fa/disable', { password: $('#t_pw').value, otp: $('#t_otp').value }); S.me.user.totp_on = 0; toast('Đã tắt xác thực 2 lớp'); twoFA(); } catch (e) { toast(e.message, true); } };
+  if ($('#t_set')) $('#t_set').onclick = async () => {
+    try {
+      const r = await api('POST', '/me/2fa/setup', { password: $('#t_pw').value });
+      let qr = ''; try { const q = qrcode(0, 'M'); q.addData(r.url); q.make(); qr = q.createSvgTag({ cellSize: 5, margin: 2, scalable: false }); } catch { }
+      $('#t_qr').innerHTML = `<div class="row" style="align-items:flex-start;margin-top:12px"><div style="flex:0 0 auto;background:#fff;padding:6px;border-radius:8px">${qr}</div><div>
+        <p><b>Bước 1.</b> Mở ứng dụng Authenticator, chọn thêm tài khoản, quét mã QR.<br>Không quét được: chọn "Nhập khóa thiết lập" và gõ khóa <code style="user-select:all">${r.secret.replace(/(.{4})/g, '$1 ').trim()}</code></p>
+        <p><b>Bước 2.</b> Nhập mã 6 số ứng dụng hiện ra:</p><div class="row"><input id="t_c" inputmode="numeric" maxlength="6" style="width:120px"><button class="pri" id="t_ok">Xác nhận bật</button></div></div></div>`;
+      $('#t_ok').onclick = async () => {
+        try {
+          const x = await api('POST', '/me/2fa/enable', { otp: $('#t_c').value }); S.me.user.totp_on = 1;
+          el.innerHTML = `<p><span class="tag req">Đã bật</span> Lưu lại <b>8 mã dự phòng</b> dưới đây (in ra hoặc chép vào nơi an toàn). Mỗi mã dùng được 1 lần để đăng nhập khi mất điện thoại. Mã chỉ hiện một lần này.</p>
+            <pre style="font-size:16px;columns:2">${x.backup.join('\n')}</pre><button id="t_done">Tôi đã lưu mã dự phòng</button>`;
+          $('#t_done').onclick = () => twoFA();
+        } catch (e) { toast(e.message, true); }
+      };
+    } catch (e) { toast(e.message, true); }
+  };
+}
 on(/^\/password$/, async () => {
-  page('/password', `<h1>Đổi mật khẩu</h1>${S.me?.user.must_change ? '<p class="tag warn">Tài khoản đang dùng mật khẩu mặc định hoặc quá dễ đoán. Vui lòng đổi mật khẩu (tối thiểu 8 ký tự, gồm chữ và số) trước khi sử dụng.</p>' : ''}<div class="card" style="max-width:400px"><label>Mật khẩu hiện tại</label><input type="password" id="o"><label style="margin-top:8px">Mật khẩu mới</label><input type="password" id="n"><label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-top:6px"><input type="checkbox" id="showp"> Hiện mật khẩu</label><button class="pri" id="s" style="margin-top:10px">Đổi mật khẩu</button></div>`);
+  page('/password', `<h1>Đổi mật khẩu, xác thực 2 lớp</h1>${S.me?.user.must_change ? '<p class="tag warn">Tài khoản đang dùng mật khẩu mặc định hoặc quá dễ đoán. Vui lòng đổi mật khẩu (tối thiểu 8 ký tự, gồm chữ và số) trước khi sử dụng.</p>' : ''}<div class="card" style="max-width:400px"><label>Mật khẩu hiện tại</label><input type="password" id="o"><label style="margin-top:8px">Mật khẩu mới</label><input type="password" id="n"><label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-top:6px"><input type="checkbox" id="showp"> Hiện mật khẩu</label><button class="pri" id="s" style="margin-top:10px">Đổi mật khẩu</button></div><h2>Xác thực 2 lớp (mã OTP)</h2><div class="card" style="max-width:620px" id="tfa"></div>`);
   $('#showp').onchange = e => { $('#o').type = $('#n').type = e.target.checked ? 'text' : 'password'; };
+  twoFA();
   $('#s').onclick = async () => { try { await api('POST', '/me/password', { old: $('#o').value, new: $('#n').value }); toast('Đã đổi mật khẩu'); if (S.me?.user.must_change) { S.me = null; location.hash = '#/'; } } catch (e) { toast(e.message, true); } };
 });
 

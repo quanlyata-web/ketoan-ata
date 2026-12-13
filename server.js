@@ -40,7 +40,7 @@ const wrap = fn => (req, res) => { try { const r = fn(req, res); if (r !== undef
 function auth(req, res, next) {
   const s = req.cookies.sid && db.prepare('SELECT * FROM sessions WHERE token=? AND expires>?').get(req.cookies.sid, Date.now());
   if (!s) return res.status(401).json({ error: 'Chưa đăng nhập' });
-  req.user = db.prepare('SELECT id, username, full_name, is_admin, must_change FROM users WHERE id=? AND active=1 AND status=\'active\'').get(s.user_id);
+  req.user = db.prepare('SELECT id, username, full_name, is_admin, must_change, totp_on FROM users WHERE id=? AND active=1 AND status=\'active\'').get(s.user_id);
   if (!req.user) return res.status(401).json({ error: 'Tài khoản đã bị khóa' });
   // Mật khẩu mặc định / quá yếu: chỉ cho xem thông tin và đổi mật khẩu
   if (req.user.must_change && !['/me', '/me/password', '/logout'].includes(req.path)) return res.status(403).json({ error: 'Vui lòng đổi mật khẩu trước khi sử dụng' });
@@ -67,10 +67,17 @@ app.post('/api/login', wrap((req, res) => {
     audit(null, u?.id, 'Đăng nhập sai', name, ip);
     throw new Error('Sai tên đăng nhập hoặc mật khẩu');
   }
-  FAILS.delete(k1);
   // Chỉ báo trạng thái chờ duyệt / từ chối khi đã nhập đúng mật khẩu (không lộ thông tin cho người dò)
   if (u.status === 'pending') throw new Error('Tài khoản đang chờ duyệt. Vui lòng liên hệ quản lý hoặc chờ được duyệt.');
   if (u.status === 'rejected') throw new Error('Đăng ký tài khoản đã bị từ chối' + (u.review_note ? ': ' + u.review_note : '') + '. Vui lòng liên hệ quản trị.');
+  // Xác thực 2 lớp: đúng mật khẩu nhưng chưa nhập mã OTP -> yêu cầu nhập mã (chưa tạo phiên)
+  if (u.totp_on) {
+    if (!req.body.otp) return { need_otp: true };
+    const how = TOTP.verifyLogin(u, req.body.otp);
+    if (!how) { FAILS.get(k1).push(Date.now()); FAILS.get(k2).push(Date.now()); audit(null, u.id, 'Đăng nhập sai mã OTP', u.username, ip); throw new Error('Mã xác thực không đúng hoặc đã dùng'); }
+    if (how === 'backup') audit(null, u.id, 'Đăng nhập bằng mã dự phòng 2FA', u.username, ip);
+  }
+  FAILS.delete(k1);
   if (WEAK.includes(pw)) db.prepare('UPDATE users SET must_change=1 WHERE id=?').run(u.id);
   db.prepare('DELETE FROM sessions WHERE expires<?').run(Date.now());
   const token = crypto.randomBytes(32).toString('hex');
@@ -154,6 +161,20 @@ app.get('/api/me', wrap(req => {
 }));
 const REGIMES_PUBLIC = Object.fromEntries(Object.entries(REGIMES).map(([k, v]) => [k, { name: v.name, ready: v.ready, accounts_visible: v.accounts_visible }]));
 
+// ---------- Xác thực 2 lớp (OTP) ----------
+const TOTP = require('./src/totp');
+app.post('/api/me/2fa/setup', wrap(req => {
+  const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
+  if (!verify(String(req.body.password || ''), u.password_hash)) throw new Error('Mật khẩu không đúng');
+  return TOTP.setup(u);
+}));
+app.post('/api/me/2fa/enable', wrap(req => { const r = TOTP.enable(req.user.id, req.body.otp); audit(null, req.user.id, 'Bật xác thực 2 lớp', req.user.username, req.ip); return r; }));
+app.post('/api/me/2fa/disable', wrap(req => {
+  const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
+  if (!verify(String(req.body.password || ''), u.password_hash)) throw new Error('Mật khẩu không đúng');
+  if (u.totp_on && !TOTP.check(u.totp_secret, req.body.otp)) throw new Error('Mã OTP không đúng');
+  TOTP.disable(u.id); audit(null, u.id, 'Tắt xác thực 2 lớp', u.username, req.ip); return { ok: true };
+}));
 app.post('/api/me/password', wrap(req => {
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(req.user.id);
   if (!verify(String(req.body.old || ''), u.password_hash)) throw new Error('Mật khẩu cũ không đúng');
@@ -220,7 +241,7 @@ app.delete('/api/tasks/:id', wrap(req => {
 
 // ---------- Quản trị hệ thống ----------
 app.get('/api/admin/users', adminOnly, wrap(() => {
-  const users = db.prepare('SELECT id, username, full_name, is_admin, active, contact FROM users WHERE status=\'active\' ORDER BY username').all();
+  const users = db.prepare('SELECT id, username, full_name, is_admin, active, contact, totp_on FROM users WHERE status=\'active\' ORDER BY username').all();
   const ms = db.prepare('SELECT * FROM memberships').all();
   return users.map(u => ({ ...u, memberships: ms.filter(m => m.user_id === u.id) }));
 }));
@@ -248,6 +269,7 @@ app.put('/api/admin/users/:id', adminOnly, wrap(req => {
       for (const m of b.memberships) if (m.role) db.prepare('INSERT INTO memberships VALUES (?,?,?)').run(id, +m.company_id, m.role);
     }
     if (b.active === false) db.prepare('DELETE FROM sessions WHERE user_id=?').run(id);
+    if (b.reset_2fa) { TOTP.disable(id); audit(null, req.user.id, 'Gỡ xác thực 2 lớp của người dùng', String(id), req.ip); }
   });
   return { ok: true };
 }));
