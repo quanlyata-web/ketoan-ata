@@ -871,4 +871,4 @@ function summary(companyId, from, to) {
   return { ...d, thue_gtgt: r0(vat), thue_tn: r0(cit), so_ct: q.n, so_ban: q.ban || 0, so_mua: q.mua || 0, ct_cuoi: last.d, nhap_cuoi: last.c };
 }
 
-module.exports = { run, bookList, dashboard, summary };
+module.exports = { run, bookList, dashboard, summary, Ctx, pnl, citCalc };

@@ -632,6 +632,10 @@ co.get('/vat-return/xml', (req, res) => {
 co.get('/print-docs', wrap(req => require('./src/printdocs').docs(req.company, {
   vids: req.query.vid ? String(req.query.vid).split(',').map(Number).filter(Boolean).slice(0, 500) : null,
   from: req.query.from || '1900-01-01', to: req.query.to || '2999-12-31', kinds: req.query.kinds ? String(req.query.kinds).split(',') : null })));
+// Thuế TNDN: tạm tính quý, quyết toán năm (Luật 67/2025/QH15, Mẫu 03/TNDN TT 89/2026/TT-BTC)
+const CIT = require('./src/cit');
+co.get('/cit', wrap(req => CIT.build(req.company, +req.query.year)));
+co.put('/cit/:year', wrap(req => { const y = +req.params.year; if (!(y >= 2000 && y <= 2100)) throw new Error('Năm không hợp lệ'); CIT.save(cid(req), y, req.body || {}, req.user.id); audit(cid(req), req.user.id, 'Lưu số liệu quyết toán TNDN', String(y), req.ip); return CIT.build(req.company, y); }));
 co.get('/dashboard', wrap(req => R.dashboard(cid(req), req.query.from, req.query.to)));
 co.get('/audit', managerOnly, wrap(req => db.prepare('SELECT a.*, u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id WHERE company_id=? ORDER BY a.id DESC LIMIT 300').all(cid(req))));
 

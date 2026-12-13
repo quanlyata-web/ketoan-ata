@@ -44,7 +44,7 @@ function shell(active, content) {
     ${L('/cat/partners', 'Khách hàng, NCC')}${L('/cat/items', 'Hàng hóa, dịch vụ')}${L('/cat/cash_accounts', 'Quỹ tiền, ngân hàng')}${L('/cat/warehouses', 'Kho')}${L('/cat/cost_objects', 'Đối tượng THCP')}${L('/cat/business_lines', 'Ngành nghề, tỷ lệ thuế')}
     ${tt58 ? '' : L('/accounts', 'Hệ thống tài khoản')}${L('/openings', 'Số dư đầu kỳ')}
     <div class="grp">Tài sản</div>${L('/cat/assets', 'TSCĐ, CCDC, CP trả trước')}${L('/khauhao', 'Khấu hao, phân bổ')}
-    <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}${L('/inphieu', 'In phiếu thu, chi, nhập, xuất')}${L('/xuatso', 'Xuất hàng loạt sổ, BCTC')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tokhai', 'Tờ khai thuế GTGT')}
+    <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}${L('/inphieu', 'In phiếu thu, chi, nhập, xuất')}${L('/xuatso', 'Xuất hàng loạt sổ, BCTC')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tokhai', 'Tờ khai thuế GTGT')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tndn', 'Thuế TNDN tạm tính, quyết toán')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
     ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Mật khẩu, bảo mật 2 lớp')}
   </nav><div class="side-mask" id="sidemask"></div><div><div class="top">
@@ -1303,6 +1303,102 @@ on(/^\/password$/, async () => {
   $('#showp').onchange = e => { $('#o').type = $('#n').type = e.target.checked ? 'text' : 'password'; };
   twoFA();
   $('#s').onclick = async () => { try { await api('POST', '/me/password', { old: $('#o').value, new: $('#n').value }); toast('Đã đổi mật khẩu'); if (S.me?.user.must_change) { S.me = null; location.hash = '#/'; } } catch (e) { toast(e.message, true); } };
+});
+
+
+// ---------------- Thuế TNDN: tạm tính quý, quyết toán năm ----------------
+let TN = { year: new Date().getFullYear() - (new Date().getMonth() < 3 ? 1 : 0), form: null, showAll: false };
+on(/^\/tndn$/, async () => {
+  if (needCompany()) return;
+  let R;
+  try { R = await api('GET', C('/cit?year=' + TN.year)); }
+  catch (e) { return page('/tndn', `<h1>Thuế thu nhập doanh nghiệp</h1><div class="card"><span class="tag warn">${esc(e.message)}</span></div>`); }
+  const ed = canWrite(), y = R.year;
+  const yearSel = `<div><label>Năm tính thuế</label><select id="tn_y">${[0, 1, 2, 3, 4].map(i => new Date().getFullYear() + 1 - i).map(x => `<option ${x === y ? 'selected' : ''}>${x}</option>`).join('')}</select></div>`;
+  const head = `<div style="text-align:center"><b>${R.method === 'TL' ? 'THUẾ TNDN TÍNH THEO TỶ LỆ % TRÊN DOANH THU' : 'TỜ KHAI QUYẾT TOÁN THUẾ THU NHẬP DOANH NGHIỆP'}</b><br><i>${R.method === 'TL' ? '(Tham khảo Mẫu 04/TNDN)' : '(Bảng tính theo cấu trúc Mẫu 03/TNDN)'} – Thông tư số 89/2026/TT-BTC</i><br>Kỳ tính thuế: năm ${y} (từ 01/01/${y} đến 31/12/${y})</div>
+    <p>Tên người nộp thuế: <b>${esc(R.company.name)}</b><br>Mã số thuế: <b>${esc(R.company.tax_code || '')}</b></p>`;
+  if (R.method === 'TL') {
+    page('/tndn', `<h1>Thuế thu nhập doanh nghiệp</h1><div class="toolbar">${yearSel}<span style="flex:1"></span><button id="tn_p">In</button></div>
+      <div class="card">${head}<table><tr><th>STT</th><th>Ngành nghề</th><th class="n">Doanh thu</th><th class="n">Tỷ lệ (%)</th><th class="n">Thuế TNDN</th></tr>
+      ${R.groups.map((g, i) => `<tr><td class="c">${i + 1}</td><td>${esc(g.name)}</td><td class="n">${fmt0(g.rev)}</td><td class="n">${g.pct}</td><td class="n">${fmt0(g.tax)}</td></tr>`).join('') || '<tr><td colspan="5" class="c mut">Chưa có doanh thu</td></tr>'}
+      <tr class="b"><td></td><td>Tổng cộng</td><td class="n">${fmt0(R.groups.reduce((s, g) => s + g.rev, 0))}</td><td></td><td class="n">${fmt0(R.total)}</td></tr></table>
+      <h2>Theo quý</h2><table><tr><th>Quý</th><th class="n">Thuế TNDN phát sinh</th><th class="c">Hạn nộp</th></tr>${R.quarters.map(q => `<tr><td class="c">${q.q}</td><td class="n">${fmt0(q.tax)}</td><td class="c">${dvn(q.deadline)}</td></tr>`).join('')}</table>
+      <p class="mut">Tỷ lệ % TNDN khai ở Danh mục > Ngành nghề, tỷ lệ thuế. Áp dụng cho DN siêu nhỏ chọn nộp thuế TNDN theo tỷ lệ % doanh thu (Luật Thuế TNDN số 67/2025/QH15, Điều 10 khoản 3).</p></div>`);
+    $('#tn_y').onchange = e => { TN.year = +e.target.value; TN.form = null; route(); };
+    $('#tn_p').onclick = () => print();
+    return;
+  }
+  const v = R.v, s = R.saved || {};
+  const F = TN.form && TN.form.year === y && TN.form.cid === S.cid ? TN.form : (TN.form = { year: y, cid: S.cid, ...s, loai: s.loai || [] });
+  const inp = (k, title, ph) => ed ? `<input data-f="${k}" value="${F[k] !== undefined && F[k] !== '' ? fmt0(F[k]) : ''}" placeholder="${ph || 0}" style="width:140px;text-align:right" title="${esc(title || 'Nhập tay')}">` : fmt0(F[k] || 0);
+  const row = (code, name, val, opt = {}) => `<tr class="${opt.b ? 'b' : ''}"><td class="c">${code || ''}</td><td>${opt.sub ? '&nbsp;&nbsp;&nbsp;' : ''}${esc(name)}${opt.note ? `<br><small class="mut">${opt.note}</small>` : ''}</td><td class="n">${opt.input ? inp(opt.input, opt.title, opt.ph) : opt.blank ? '' : fmt0(val)}</td></tr>`;
+  const lossHint = R.losses.length ? `Lỗ theo sổ các năm trước: ${R.losses.map(l => `${l.year}: ${fmt0(l.loss)}`).join('; ')}. Chuyển lỗ liên tục không quá 5 năm (Điều 16 Luật 67/2025/QH15); chỉ chuyển phần lỗ trên tờ khai quyết toán đã nộp.` : 'Không thấy năm lỗ trên sổ 5 năm trước. Nếu DN có lỗ trước khi dùng phần mềm, nhập theo tờ khai quyết toán các năm trước.';
+  const ratePart = `<div class="card noprint"><h2 style="margin-top:0">Thuế suất</h2>
+    <p>Tổng doanh thu năm ${y - 1}: ${ed ? `<input data-f="dt_nam_truoc" value="${F.dt_nam_truoc !== undefined && F.dt_nam_truoc !== '' ? fmt0(F.dt_nam_truoc) : ''}" placeholder="${fmt0(R.dt_nam_truoc_auto)}" style="width:160px;text-align:right">` : fmt0(R.dt_nam_truoc)}
+    <small class="mut">(theo sổ: ${fmt0(R.dt_nam_truoc_auto)}${R.has_prev ? '' : ' – chưa có số liệu năm trước trên phần mềm, nên nhập theo BCTC/tờ khai năm trước'})</small></p>
+    <p>Thuế suất gợi ý: <b>${R.rate_suggest}%</b> (Điều 10 Luật Thuế TNDN số 67/2025/QH15: 15% nếu tổng doanh thu năm trước ≤ 3 tỷ đồng; 17% nếu > 3 tỷ đến ≤ 50 tỷ đồng; còn lại 20%). Thuế suất áp dụng: ${ed ? `<input data-f="thue_suat" value="${F.thue_suat ?? ''}" placeholder="${R.rate_suggest}" style="width:60px;text-align:right">` : R.rate}% ${R.rate_company && R.rate_company !== R.rate ? `<span class="tag warn">Thông tin DN đang ghi ${R.rate_company}% (dùng cho số tạm tính trên sổ, BCTC)</span>` : ''}</p>
+    <p class="mut" style="margin:0">Không áp dụng 15%, 17% cho DN là công ty con/công ty có quan hệ liên kết mà công ty liên kết không đáp ứng điều kiện (Điều 10 khoản 2, 3 Luật 67/2025/QH15 và văn bản hướng dẫn) – nếu thuộc trường hợp này, nhập 20%.</p></div>`;
+  const shown = TN.showAll ? R.lines : R.lines.filter(l => l.flags.length || F.loai.includes(l.key)).concat(R.lines.filter(l => !l.flags.length && !F.loai.includes(l.key)).slice(0, 30));
+  const linesPart = `<div class="card noprint"><h2 style="margin-top:0">Rà soát chi phí không được trừ (đưa vào chỉ tiêu điều chỉnh tăng)</h2>
+    <p class="mut">Đánh dấu các khoản chi không đủ điều kiện được trừ theo Điều 9 Luật 67/2025/QH15 (không có hóa đơn, chứng từ hợp pháp; khoản chi từ 5 triệu đồng không có chứng từ thanh toán không dùng tiền mặt; tiền phạt vi phạm hành chính; chi không phục vụ SXKD; vượt mức khống chế...). Dòng có cảnh báo được xếp lên đầu. Đang hiện ${shown.length}/${R.lines.length} dòng.</p>
+    <table><tr><th></th><th>Ngày</th><th>Số CT</th><th>TK</th><th>Diễn giải</th><th>Đối tượng</th><th class="n">Số tiền</th><th>Cảnh báo</th></tr>
+    ${shown.map(l => `<tr><td class="c"><input type="checkbox" data-loai="${l.key}" ${F.loai.includes(l.key) ? 'checked' : ''} ${ed ? '' : 'disabled'}></td><td class="c">${dvn(l.date)}</td><td><a href="#/voucher/${l.voucher_id}">${esc(l.number || '')}</a></td><td>${esc(l.account)}</td><td>${esc(l.description || '')}</td><td>${esc(l.partner || '')}</td><td class="n">${fmt0(l.amount)}</td><td>${l.flags.map(f => `<span class="tag warn">${esc(f)}</span>`).join(' ')}</td></tr>`).join('') || '<tr><td colspan="8" class="c mut">Không có khoản chi phí</td></tr>'}</table>
+    ${R.lines.length > shown.length || TN.showAll ? `<button id="tn_all" style="margin-top:6px">${TN.showAll ? 'Chỉ hiện dòng cảnh báo, đã chọn' : 'Hiện tất cả ' + R.lines.length + ' dòng'}</button>` : ''}</div>`;
+  const qPart = `<div class="card"><h2 style="margin-top:0">Tạm nộp thuế TNDN theo quý năm ${y}</h2><table><tr><th>Quý</th><th class="n">Lợi nhuận lũy kế</th><th class="n">Thuế TNDN lũy kế (× ${R.rate}%)</th><th class="n">Gợi ý tạm nộp quý</th><th class="c">Hạn nộp</th><th class="n">Đã nộp lũy kế đến hạn</th></tr>
+    ${R.quarters.map(q => `<tr><td class="c">${q.q}</td><td class="n">${fmt0(q.profit_lk)}</td><td class="n">${fmt0(q.tax_lk)}</td><td class="n">${fmt0(q.tam_nop_ky)}</td><td class="c">${dvn(q.deadline)}</td><td class="n">${fmt0(q.paid_by_deadline)}</td></tr>`).join('')}</table>
+    <p class="mut">Số tạm tính lấy lợi nhuận kế toán lũy kế, chưa trừ chi phí không được trừ, lỗ chuyển sang. Hạn tạm nộp quý: chậm nhất ngày cuối cùng của tháng đầu quý sau (Luật Quản lý thuế số 108/2025/QH15 và Nghị định hướng dẫn). Theo Nghị định 126/2020/NĐ-CP (Điều 8 khoản 6), tổng số tạm nộp 4 quý không được thấp hơn 80% số thuế quyết toán, nếu thấp hơn thì tính tiền chậm nộp phần chênh lệch – <b>kiểm tra lại quy định hiện hành</b> trước khi tư vấn khách hàng.</p></div>`;
+  page('/tndn', `<h1>Thuế thu nhập doanh nghiệp</h1>
+    <div class="toolbar">${yearSel}<span style="flex:1"></span>${ed ? '<button class="pri" id="tn_s">Lưu số liệu</button>' : ''}<button id="tn_p">In tờ khai</button></div>
+    ${R.updated ? `<p class="mut noprint">Lưu lần cuối: ${esc(R.updated)} (giờ UTC)</p>` : ''}
+    ${ratePart}${linesPart}
+    <div class="card">${head}<p class="mut" style="text-align:right">Đơn vị tiền: đồng Việt Nam</p>
+    <table><tr><th class="c">Mã</th><th>Chỉ tiêu</th><th class="n">Số tiền</th></tr>
+    ${row('A', 'Kết quả kinh doanh ghi nhận theo báo cáo tài chính', null, { b: 1, blank: 1 })}
+    ${row('A1', 'Tổng lợi nhuận kế toán trước thuế thu nhập doanh nghiệp', v.a1, { note: `Doanh thu thuần ${fmt0(R.doanh_thu)}; thu nhập khác, doanh thu tài chính ${fmt0(R.thu_nhap_khac)}; chi phí ${fmt0(R.chi_phi)}` })}
+    ${row('B', 'Xác định thu nhập chịu thuế theo Luật thuế thu nhập doanh nghiệp', null, { b: 1, blank: 1 })}
+    ${row('', 'Điều chỉnh tăng tổng lợi nhuận trước thuế', v.b_tang, { b: 1 })}
+    ${row('', 'Chi phí không được trừ – đã đánh dấu ở danh sách trên', v.b_nd - (+F.b_nd_khac || 0), { sub: 1 })}
+    ${row('', 'Chi phí không được trừ khác (nhập tay)', null, { sub: 1, input: 'b_nd_khac' })}
+    ${row('', 'Các khoản điều chỉnh tăng khác (doanh thu điều chỉnh tăng, giao dịch liên kết...)', null, { sub: 1, input: 'b_tang_khac' })}
+    ${row('', 'Điều chỉnh giảm tổng lợi nhuận trước thuế (nhập tay)', null, { b: 1, input: 'b_giam', title: 'Doanh thu đã tính thuế năm trước, chi phí của phần doanh thu điều chỉnh tăng, khoản giảm khác' })}
+    ${row('B13', 'Tổng thu nhập chịu thuế', v.b13, { b: 1 })}
+    ${row('B14', 'Thu nhập chịu thuế từ hoạt động sản xuất, kinh doanh (B14 = B13 − B15)', v.b14, { sub: 1 })}
+    ${row('B15', 'Thu nhập chịu thuế từ hoạt động chuyển nhượng bất động sản', null, { sub: 1, input: 'b15' })}
+    ${row('C', 'Xác định thuế TNDN phải nộp từ hoạt động sản xuất kinh doanh', null, { b: 1, blank: 1 })}
+    ${row('C1', 'Thu nhập chịu thuế (C1 = B14)', v.c1)}
+    ${row('C2', 'Thu nhập miễn thuế', null, { input: 'c2', note: v.c2 !== (+F.c2 || 0) ? 'Đã giới hạn bằng ' + fmt0(v.c2) : '' })}
+    ${row('C3', 'Chuyển lỗ và bù trừ lãi, lỗ', null, { input: 'c3', note: esc(lossHint) + (v.c3 !== (+F.c3 || 0) ? ' Đã giới hạn bằng ' + fmt0(v.c3) : '') })}
+    ${row('C4', 'Thu nhập tính thuế (C4 = C1 − C2 − C3)', v.c4, { b: 1 })}
+    ${row('C5', 'Trích lập quỹ phát triển khoa học và công nghệ (nếu có, tối đa 10% thu nhập tính thuế)', null, { input: 'c5' })}
+    ${row('C6', 'Thu nhập tính thuế sau khi đã trích lập quỹ (C6 = C4 − C5)', v.c6, { b: 1 })}
+    ${row('', `Thuế TNDN phát sinh (C6 × ${R.rate}%)`, v.thue, { b: 1 })}
+    ${row('', 'Thuế TNDN được miễn, giảm', null, { input: 'mien_giam' })}
+    ${row('', 'Thuế TNDN phải nộp của năm', v.phai_nop, { b: 1 })}
+    ${row('', 'Số thuế TNDN đã tạm nộp trong năm', null, { input: 'tam_nop', title: 'Tự tính: Nợ TK 3334 đối ứng tiền từ 01/4/' + y + ' đến 31/01/' + (y + 1), note: `Theo sổ (Nợ 3334 đối ứng tiền từ 01/4/${y} đến 31/01/${y + 1}): ${fmt0(R.tam_nop_auto)}${F.tam_nop === undefined || F.tam_nop === '' ? ' – đang dùng số này' : ''}`, ph: fmt0(R.tam_nop_auto) })}
+    ${row('', v.con_phai_nop >= 0 ? 'Thuế TNDN còn phải nộp khi quyết toán' : 'Thuế TNDN nộp thừa', Math.abs(v.con_phai_nop), { b: 1 })}
+    </table>
+    ${v.ty_le_tam_nop !== null ? `<p>Tỷ lệ đã tạm nộp/số quyết toán: <b>${v.ty_le_tam_nop}%</b> ${v.ty_le_tam_nop < 80 ? '<span class="tag warn">Dưới 80%: có thể phát sinh tiền chậm nộp phần chênh lệch</span>' : '<span class="tag req">Đạt từ 80%</span>'}</p>` : ''}
+    <p class="mut">Hạn nộp tờ khai quyết toán và số thuế còn phải nộp: ${dvn(R.deadline_qt)} (ngày cuối cùng của tháng thứ 3 kể từ khi kết thúc năm tài chính, Luật Quản lý thuế). Bảng tính dùng để lập hồ sơ trên HTKK/eTax; mã chỉ tiêu A1, B13–B15, C1–C6 theo Mẫu 03/TNDN TT 89/2026/TT-BTC, các dòng không có mã là tổng hợp – đối chiếu lại chỉ tiêu chi tiết trên HTKK khi nộp.</p>
+    <label class="noprint">Ghi chú hồ sơ</label><textarea data-f="ghi_chu" class="noprint" rows="2" style="width:100%" ${ed ? '' : 'disabled'}>${esc(F.ghi_chu || '')}</textarea></div>
+    ${qPart}`);
+  $('#tn_y').onchange = e => { TN.year = +e.target.value; TN.form = null; route(); };
+  $('#tn_p').onclick = () => print();
+  if ($('#tn_all')) $('#tn_all').onclick = () => { TN.showAll = !TN.showAll; route(); };
+  const save = async () => {
+    const body = { ...F }; delete body.year; delete body.cid;
+    try { await api('PUT', C('/cit/' + y), body); TN.form = null; toast('Đã lưu số liệu TNDN năm ' + y); route(); } catch (e) { toast(e.message, true); }
+  };
+  if ($('#tn_s')) $('#tn_s').onclick = save;
+  $$('[data-f]').forEach(el => el.onchange = () => {
+    const k = el.dataset.f;
+    if (k === 'ghi_chu') { F.ghi_chu = el.value; return; }
+    const t = el.value.trim();
+    if (t === '') delete F[k]; else F[k] = k === 'thue_suat' ? +t.replace(',', '.') || 0 : Math.round(+t.replace(/[^\d-]/g, '') || 0);
+    save();
+  });
+  $$('[data-loai]').forEach(el => el.onchange = () => {
+    const k = el.dataset.loai; F.loai = F.loai.filter(x => x !== k); if (el.checked) F.loai.push(k); save();
+  });
 });
 
 route();
