@@ -189,7 +189,7 @@ async function voucherList(type, active, head) {
     <div class="toolbar">${periodPicker()}<div><label>Tìm kiếm</label><input id="vq" value="${esc(q)}" placeholder="Số CT, đối tượng, diễn giải"></div><button id="ref">Lọc</button>
     <span style="flex:1"></span>${canWrite() && ['BAN', 'MUA'].includes(type) ? `<a class="btn" href="#/nhaphd/${type}">Nhập hóa đơn điện tử</a>` : ''}${canWrite() && type === 'KHAC' ? `<a class="btn" href="#/saoke">Nhập sao kê ngân hàng</a>` : ''}${canWrite() ? `<a class="btn pri" href="#/voucher/new/${type}">+ Thêm mới</a>` : ''}</div>
     <div class="card"><table><tr><th>Ngày</th><th>Số CT</th>${['BAN', 'MUA'].includes(type) ? '<th>Số HĐ</th>' : ''}<th>Đối tượng</th><th>Diễn giải</th><th>Số tiền</th>${['BAN', 'MUA'].includes(type) ? '<th>Thuế GTGT</th>' : ''}<th>Người lập</th></tr>
-    ${list.map(v => `<tr class="click" data-id="${v.id}"><td class="c">${dvn(v.date)}</td><td>${esc(v.number)}</td>${['BAN', 'MUA'].includes(type) ? `<td>${esc(v.invoice_no || (v.has_invoice ? '' : 'Bảng kê'))}</td>` : ''}<td>${esc(v.partner_name || '')}</td><td>${esc(v.description)}</td><td class="n">${fmt(v.total)}</td>${['BAN', 'MUA'].includes(type) ? `<td class="n">${fmt(v.vat_total)}</td>` : ''}<td>${esc(v.created_by_name || '')}</td></tr>`).join('') || '<tr><td colspan="8" class="c mut">Chưa có chứng từ trong kỳ</td></tr>'}
+    ${list.map(v => `<tr class="click" data-id="${v.id}"><td class="c">${dvn(v.date)}</td><td>${esc(v.number)}${v.files ? ` <span title="${v.files} file đính kèm">📎${v.files}</span>` : ''}</td>${['BAN', 'MUA'].includes(type) ? `<td>${esc(v.invoice_no || (v.has_invoice ? '' : 'Bảng kê'))}</td>` : ''}<td>${esc(v.partner_name || '')}</td><td>${esc(v.description)}</td><td class="n">${fmt(v.total)}</td>${['BAN', 'MUA'].includes(type) ? `<td class="n">${fmt(v.vat_total)}</td>` : ''}<td>${esc(v.created_by_name || '')}</td></tr>`).join('') || '<tr><td colspan="8" class="c mut">Chưa có chứng từ trong kỳ</td></tr>'}
     <tr class="b"><td colspan="${['BAN', 'MUA'].includes(type) ? 5 : 4}">Tổng cộng (${list.length} chứng từ)</td><td class="n">${fmt(list.reduce((s, v) => s + v.total, 0))}</td>${['BAN', 'MUA'].includes(type) ? `<td class="n">${fmt(list.reduce((s, v) => s + v.vat_total, 0))}</td>` : ''}<td></td></tr></table></div>`);
   bindPeriod(() => route());
   $('#vq').onkeydown = e => { if (e.key === 'Enter') route(); };
@@ -303,6 +303,7 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
   const totals = () => { if ($('#tot')) $('#tot').textContent = fmt0(lines.reduce((s, l) => s + (+l.amount || 0), 0)); if ($('#totv')) $('#totv').textContent = fmt0(lines.reduce((s, l) => s + (+l.vat_amount || 0), 0)); };
   page(['BAN', 'MUA', 'KHAC'].includes(T) ? '/hachtoan/' + { BAN: 'BR', MUA: 'MV', KHAC: 'KHAC' }[T] : '/vouchers/' + T, `${['BAN', 'MUA', 'KHAC'].includes(T) ? htTabs({ BAN: 'BR', MUA: 'MV', KHAC: 'KHAC' }[T]) : ''}<h${['BAN', 'MUA', 'KHAC'].includes(T) ? 2 : 1}>${esc(m.types[T])} ${v.id ? '– ' + esc(v.number) : '(mới)'}</h${['BAN', 'MUA', 'KHAC'].includes(T) ? 2 : 1}>
     <div class="card">${header}</div><div class="card" id="lines"></div>
+    ${v.id ? '<div class="card noprint" id="att"></div>' : ''}
     ${v.entries?.length && !tt58 ? `<div class="card"><h2 style="margin-top:0">Bút toán</h2><table><tr><th>TK Nợ</th><th>TK Có</th><th>Số tiền</th><th>Diễn giải</th></tr>${v.entries.map(e => `<tr><td class="c">${e.debit}</td><td class="c">${e.credit}</td><td class="n">${fmt(e.amount)}</td><td>${esc(e.description)}${e.src === 'cost' ? ' <span class="tag">tự tính</span>' : ''}</td></tr>`).join('')}</table></div>` : ''}
     <div class="row noprint" style="gap:8px">${canWrite() ? `<button class="pri" id="save">Lưu chứng từ</button>${v.id ? '<button class="danger" id="del">Xóa</button>' : ''}<button id="savenew">Lưu và thêm mới</button>` : ''}${v.id ? `<a class="btn" href="#/inphieu/${v.id}">In phiếu</a>` : ''}<a class="btn" href="${backOf(T)}">Quay lại</a></div>`);
   draw();
@@ -314,6 +315,7 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
     has_invoice: $('#f_hasinv') ? $('#f_hasinv').value === '1' : true, lines: lines.map(l => (T === 'MUA' && tt58 && !l.account && !stocked(items.find(x => x.id == l.item_id))) ? { ...l, account: l.cp_group === 'đ' ? '635' : '6422' } : (T === 'XK' && tt58 ? { ...l, account: '6422', cp_group: l.cp_group || 'a' } : l)) });
   const save = async (next) => { try { const r = v.id ? await api('PUT', C('/vouchers/' + v.id), collect()) : await api('POST', C('/vouchers'), collect()); toast('Đã lưu chứng từ'); location.hash = next ? '#/voucher/new/' + T + '?' + Date.now() : '#/voucher/' + r.id; if (next) route(); } catch (e) { toast(e.message, true); } };
   if ($('#save')) { $('#save').onclick = () => save(false); $('#savenew').onclick = () => save(true); }
+  if (v.id) attachBox($('#att'), { voucher_id: v.id });
   if ($('#del')) $('#del').onclick = async () => { if (!confirm('Xóa chứng từ ' + v.number + '?')) return; try { await api('DELETE', C('/vouchers/' + v.id)); toast('Đã xóa'); location.hash = backOf(T); } catch (e) { toast(e.message, true); } };
 });
 on(/^\/voucher\/new\/(\w+)\?\d+$/, async (t) => { location.hash = '#/voucher/new/' + t; });
@@ -651,6 +653,24 @@ function importBox(el, { target, onDone }) {
       };
     } catch (e2) { $('#im_r').innerHTML = `<p class="tag warn">${esc(e2.message)}</p>${errTable(e2.errors)}`; }
   };
+}
+
+// ---------------- Đính kèm chứng từ gốc (dùng chung) ----------------
+const fsize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+async function attachBox(el, ref) {
+  const q = new URLSearchParams(ref).toString(), list = await api('GET', C('/files?' + q));
+  el.innerHTML = `<h2 style="margin-top:0">Chứng từ gốc đính kèm (${list.length})</h2>
+    ${list.length ? `<table><tr><th>Tên file</th><th>Dung lượng</th><th>Người tải</th><th>Thời gian</th><th></th></tr>${list.map(f => `<tr><td><a href="/api${C('/files/' + f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a></td><td class="n">${fsize(f.size)}</td><td>${esc(f.username || '')}</td><td>${esc(new Date(f.created_at.replace(' ', 'T') + 'Z').toLocaleString('vi-VN'))}</td><td style="white-space:nowrap"><a class="btn" href="/api${C('/files/' + f.id)}?dl=1">Tải về</a>${canWrite() ? ` <button class="danger" data-fdel="${f.id}">Xóa</button>` : ''}</td></tr>`).join('')}</table>` : '<p class="mut">Chưa có file. Đính kèm ảnh chụp, PDF hóa đơn, hợp đồng, biên bản... để tra cứu khi kiểm tra.</p>'}
+    ${canWrite() ? `<div id="fdrop" style="margin-top:10px;border:2px dashed #cbd5e1;border-radius:8px;padding:14px;text-align:center"><input type="file" id="fadd" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.heic,.xml,.zip,.xlsx,.xls,.docx,.doc,.txt"><div class="mut" style="margin-top:4px">Hoặc kéo thả file vào đây. Tối đa 10MB mỗi file.</div></div>` : ''}`;
+  const up = async fl => {
+    fl = [...fl]; if (!fl.length) return;
+    if (fl.reduce((a, f) => a + f.size, 0) > 18e6) return toast('Tổng dung lượng mỗi lần tải tối đa khoảng 18MB', true);
+    try { const files = await Promise.all(fl.map(async f => ({ name: f.name, data: await readFileB64(f) }))); await api('POST', C('/files'), { ...ref, files }); toast(`Đã đính kèm ${fl.length} file`); attachBox(el, ref); }
+    catch (e) { toast(e.message, true); }
+  };
+  if ($('#fadd')) $('#fadd').onchange = e => up(e.target.files);
+  const dz = $('#fdrop'); if (dz) { dz.ondragover = e => { e.preventDefault(); dz.style.background = '#f0fdfa'; }; dz.ondragleave = () => { dz.style.background = ''; }; dz.ondrop = e => { e.preventDefault(); dz.style.background = ''; up(e.dataTransfer.files); }; }
+  el.querySelectorAll('[data-fdel]').forEach(b => b.onclick = async () => { if (!confirm('Xóa file đính kèm này?')) return; try { await api('DELETE', C('/files/' + b.dataset.fdel)); attachBox(el, ref); } catch (e) { toast(e.message, true); } });
 }
 
 // ---------------- Nhập hóa đơn điện tử ----------------

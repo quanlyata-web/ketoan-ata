@@ -22,7 +22,7 @@ app.use((req, res, next) => {
 app.use(cookieParser());
 // Nhập file (Excel, XML hóa đơn, sao kê) gửi kèm nội dung file: cho phép tới 25MB, chỉ sau khi đã đăng nhập (xem route)
 const jsonSmall = express.json({ limit: '2mb' }), jsonBig = express.json({ limit: '25mb' });
-app.use((req, res, next) => (/^\/api\/c\/\d+\/import\//.test(req.path) && req.cookies?.sid ? jsonBig : jsonSmall)(req, res, next));
+app.use((req, res, next) => (/^\/api\/c\/\d+\/(import\/|files$)/.test(req.path) && req.cookies?.sid ? jsonBig : jsonSmall)(req, res, next));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ---------- Mật khẩu & phiên ----------
@@ -464,8 +464,28 @@ co.get('/vouchers', wrap(req => {
   if (q.from) { w += ' AND v.date>=?'; args.push(q.from); }
   if (q.to) { w += ' AND v.date<=?'; args.push(q.to); }
   if (q.q) { w += ' AND (v.number LIKE ? OR v.description LIKE ? OR p.name LIKE ? OR v.invoice_no LIKE ?)'; const s = `%${q.q}%`; args.push(s, s, s, s); }
-  return db.prepare(`SELECT v.*, p.name partner_name, u.username created_by_name FROM vouchers v LEFT JOIN partners p ON p.id=v.partner_id LEFT JOIN users u ON u.id=v.created_by WHERE ${w} ORDER BY v.date DESC, v.id DESC LIMIT 1000`).all(...args);
+  const list = db.prepare(`SELECT v.*, p.name partner_name, u.username created_by_name FROM vouchers v LEFT JOIN partners p ON p.id=v.partner_id LEFT JOIN users u ON u.id=v.created_by WHERE ${w} ORDER BY v.date DESC, v.id DESC LIMIT 1000`).all(...args);
+  const n = FL.counts(cid(req), list.map(v => v.id)); for (const v of list) v.files = n[v.id] || 0;
+  return list;
 }));
+// Đính kèm chứng từ gốc
+const FL = require('./src/files');
+co.get('/files', wrap(req => FL.list(cid(req), req.query.voucher_id ? { voucher_id: +req.query.voucher_id } : { ref_type: String(req.query.ref_type || ''), ref_id: +req.query.ref_id })));
+co.post('/files', wrap(req => {
+  if (req.role === 'xem') throw new Error('Tài khoản chỉ có quyền xem');
+  const b = req.body || {}, ref = b.voucher_id ? { voucher_id: +b.voucher_id } : { ref_type: String(b.ref_type || ''), ref_id: +b.ref_id };
+  if (!ref.voucher_id && !(ref.ref_type && ref.ref_id)) throw new Error('Thiếu chứng từ cần đính kèm');
+  const fl = (Array.isArray(b.files) ? b.files : []).slice(0, 20);
+  for (const f of fl) { const ext = String(f.name || '').split('.').pop().toLowerCase(); if (!FL.TYPES[ext]) throw new Error(`Không nhận loại file .${ext} (${f.name}). Chỉ nhận: ${Object.keys(FL.TYPES).join(', ')}`); }
+  const out = fl.map(f => FL.add(req.company, req.user.id, ref, f));
+  req._audited = 1; audit(cid(req), req.user.id, 'Đính kèm file', out.map(f => f.name).join(', ').slice(0, 300), req.ip);
+  return out;
+}));
+co.get('/files/:id', (req, res) => {
+  try { const a = FL.get(cid(req), req.params.id); res.set({ 'Content-Type': a.mime || 'application/octet-stream', 'Content-Disposition': `${/^(image|application\/pdf)/.test(a.mime) && !req.query.dl ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.name)}`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" }); res.sendFile(a.abs); }
+  catch (e) { res.status(404).json({ error: e.message }); }
+});
+co.delete('/files/:id', wrap(req => { if (req.role === 'xem') throw new Error('Tài khoản chỉ có quyền xem'); const a = FL.remove(cid(req), req.params.id); req._audited = 1; audit(cid(req), req.user.id, 'Xóa file đính kèm', a.name, req.ip); return { ok: true }; }));
 co.get('/vouchers/next/:type', wrap(req => ({ number: P.nextNumber(cid(req), req.params.type) })));
 co.get('/vouchers/:id', wrap(req => {
   const v = db.prepare('SELECT * FROM vouchers WHERE id=? AND company_id=?').get(+req.params.id, cid(req));
@@ -506,7 +526,9 @@ co.delete('/vouchers/:id', wrap(req => {
   const v = db.prepare('SELECT * FROM vouchers WHERE id=? AND company_id=?').get(+req.params.id, cid(req));
   if (!v) throw new Error('Không tìm thấy chứng từ');
   if (req.company.locked_until && v.date <= req.company.locked_until) throw new Error('Chứng từ thuộc kỳ đã khóa sổ');
+  const att = db.prepare('SELECT id FROM attachments WHERE company_id=? AND voucher_id=?').all(cid(req), v.id);
   tx(() => { AS.beforeVoucherDelete(cid(req), v.id); db.prepare('DELETE FROM vouchers WHERE id=?').run(v.id); });
+  for (const a of att) { try { FL.remove(cid(req), a.id); } catch { } }
   req._audited = 1; audit(cid(req), req.user.id, 'Xóa chứng từ', `${v.type} ${v.number} ngày ${v.date}`, req.ip);
   return { ok: true };
 }));

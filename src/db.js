@@ -154,4 +154,4 @@ function tx(fn) {
   finally { txDepth = 0; }
 }
 
-module.exports = { db, tx };
+module.exports = { db, tx, DB_PATH };
