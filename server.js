@@ -4,7 +4,7 @@ const cookieParser = require('cookie-parser');
 const crypto = require('crypto');
 const path = require('path');
 const { db, tx } = require('./src/db');
-const { REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES } = require('./src/charts');
+const { REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES, HKD_LINES, isSimple } = require('./src/charts');
 const P = require('./src/posting');
 const R = require('./src/reports');
 const TK = require('./src/tasks');
@@ -259,7 +259,7 @@ function seedCompany(cid, regime) {
   db.prepare("INSERT INTO cash_accounts (company_id, name, kind, account_code) VALUES (?, 'Tiền mặt tại quỹ', 'TM', ?)").run(cid, MAP.cash);
   db.prepare("INSERT INTO warehouses (company_id, code, name) VALUES (?, 'KHO01', 'Kho chính')").run(cid);
   const bl = db.prepare('INSERT INTO business_lines (company_id, name, vat_pct, cit_pct) VALUES (?,?,?,?)');
-  for (const [n, v, c] of DEFAULT_LINES) bl.run(cid, n, v, c);
+  for (const [n, v, c] of (regime === 'HKD' ? HKD_LINES : DEFAULT_LINES)) bl.run(cid, n, v, c);
 }
 const COMPANY_FIELDS = ['name', 'tax_code', 'address', 'legal_rep', 'chief_accountant', 'regime', 'tt58_group', 'vat_method', 'cit_method', 'cit_rate', 'start_date', 'vat_period', 'pit_period', 'annual_tasks'];
 function normCompany(b) {
@@ -271,6 +271,11 @@ function normCompany(b) {
     o.tt58_group = +o.tt58_group || 1;
     o.vat_method = [3, 4].includes(o.tt58_group) ? 'KT' : 'TT';
     o.cit_method = [2, 4].includes(o.tt58_group) ? 'TN' : 'TL';
+  } else if (o.regime === 'HKD') {
+    // Nhóm 1: không chịu GTGT, không nộp TNCN (doanh thu năm ≤ 500 triệu); nhóm 2: GTGT và TNCN theo tỷ lệ % doanh thu;
+    // nhóm 3: GTGT theo tỷ lệ %, TNCN trên thu nhập tính thuế (Điều 4, 5, 6 Thông tư 152/2025/TT-BTC)
+    o.tt58_group = Math.min(3, Math.max(1, +o.tt58_group || 2));
+    o.vat_method = 'TT'; o.cit_method = o.tt58_group === 3 ? 'TN' : 'TL';
   } else { o.tt58_group = null; o.vat_method = o.vat_method || 'KT'; o.cit_method = 'TN'; }
   o.cit_rate = o.cit_rate === null || o.cit_rate === '' ? 15 : +o.cit_rate;
   o.vat_period = ['M', 'Q'].includes(o.vat_period) ? o.vat_period : (o.vat_period === '' ? '' : 'Q');
@@ -350,8 +355,8 @@ co.put('/settings', managerOnly, wrap(req => {
   const o = normCompany({ ...req.company, ...req.body });
   if (o.regime !== req.company.regime) {
     const used = db.prepare('SELECT 1 FROM journal WHERE company_id=? LIMIT 1').get(cid(req));
-    const ok = (['TT58', 'TT133'].includes(o.regime) && ['TT58', 'TT133'].includes(req.company.regime)) || (req.company.regime === 'TT200' && o.regime === 'TT99');
-    if (used && !ok) throw new Error('DN đã có dữ liệu, chỉ được chuyển giữa TT58 và TT133, hoặc từ TT200 sang TT99');
+    const ok = (['TT58', 'TT133', 'HKD'].includes(o.regime) && ['TT58', 'TT133', 'HKD'].includes(req.company.regime)) || (req.company.regime === 'TT200' && o.regime === 'TT99');
+    if (used && !ok) throw new Error('DN đã có dữ liệu, chỉ được chuyển giữa TT58, TT133 và hộ kinh doanh, hoặc từ TT200 sang TT99');
     const ins = db.prepare('INSERT INTO accounts VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET name=excluded.name');
     for (const [code, name, parent, nature] of REGIMES[o.regime].chart) ins.run(cid(req), code, name, parent, nature);
   }

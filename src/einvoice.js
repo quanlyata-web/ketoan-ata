@@ -240,7 +240,7 @@ function apply(company, userId, files, { selected = [], maps = {}, forceDir = nu
           if (mp.mode === 'item') item_id = +mp.item_id || null;
           else if (mp.mode === 'new') item_id = newItem(l, mp.kind || 'HH', mp);
           const bl = mp.bl_id || (item_id && db.prepare('SELECT bl_id FROM items WHERE id=?').get(item_id)?.bl_id) || null;
-          vlines.push({ ...base, item_id, bl_id: bl || (company.regime === 'TT58' && company.vat_method === 'TT' ? lines[0]?.id : null), qty: item_id ? l.qty : 0 });
+          vlines.push({ ...base, item_id, bl_id: bl || (['TT58', 'HKD'].includes(company.regime) && company.vat_method === 'TT' ? lines[0]?.id : null), qty: item_id ? l.qty : 0 });
         } else {
           if (mp.mode === 'stock') {
             item_id = +mp.item_id || newItem(l, mp.kind || 'HH', mp);

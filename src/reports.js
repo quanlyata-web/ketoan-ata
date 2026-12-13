@@ -57,8 +57,11 @@ const is911 = r => r.debit.startsWith('911') || r.credit.startsWith('911');
 
 // ===== Lợi nhuận / thuế dùng chung =====
 function revenueRows(c, from, to) { return c.rows.filter(r => r.kind === 'revenue' && r.date >= from && r.date <= to); }
+const HKD_FREE = 500000000; // Doanh thu năm từ 500 triệu đồng trở xuống: không chịu GTGT, không nộp TNCN (Luật Thuế TNCN số 109/2025/QH15, Luật Thuế GTGT sửa đổi)
+const isHKD = c => c.company.regime === 'HKD';
 function vatDirect(c, from, to) {
   if (c.company.vat_method === 'KT') return 0;
+  if (isHKD(c) && +c.company.tt58_group === 1) return 0;
   const bl = Object.fromEntries(c.lines.map(l => [l.id, l]));
   return revenueRows(c, from, to).reduce((s, r) => s + r.amount * (bl[r.bl_id]?.vat_pct || 0) / 100, 0);
 }
@@ -83,11 +86,25 @@ function pnl(c, from, to) {
 function citCalc(c, from, to) {
   if (from > to) return 0;
   const bl = Object.fromEntries(c.lines.map(l => [l.id, l]));
+  if (isHKD(c) && +c.company.tt58_group === 1) return 0;
+  if (isHKD(c) && c.company.cit_method === 'TL') return pitByRate(c, from, to);
   if (c.company.cit_method === 'TL') return revenueRows(c, from, to).reduce((s, r) => s + r.amount * (bl[r.bl_id]?.cit_pct || 0) / 100, 0);
   let total = 0;
   for (let y = +from.slice(0, 4); y <= +to.slice(0, 4); y++) {
     const a = from > `${y}-01-01` ? from : `${y}-01-01`, b = to < `${y}-12-31` ? to : `${y}-12-31`;
     const p = pnl(c, a, b).profit; if (p > 0) total += p * (c.company.cit_rate || 0) / 100;
+  }
+  return total;
+}
+// Thuế TNCN hộ kinh doanh theo tỷ lệ %: phần doanh thu vượt 500 triệu đồng/năm × tỷ lệ của ngành (trừ dần theo thứ tự ghi sổ trong năm)
+function pitByRate(c, from, to) {
+  const bl = Object.fromEntries(c.lines.map(l => [l.id, l])); let total = 0;
+  for (let y = +from.slice(0, 4); y <= +to.slice(0, 4); y++) {
+    let free = HKD_FREE;
+    for (const r of revenueRows(c, `${y}-01-01`, `${y}-12-31`)) {
+      const taxable = Math.max(0, r.amount - free); free = Math.max(0, free - r.amount);
+      if (r.date >= from && r.date <= to) total += taxable * (bl[r.bl_id]?.cit_pct || 0) / 100;
+    }
   }
   return total;
 }
@@ -740,12 +757,27 @@ const TH_BOOKS = [
   { key: 'LLTHCP', name: 'Báo cáo lãi lỗ theo đối tượng THCP', required: false, optional: true, nocode: true },
 ];
 
+// ===== TT 152/2025/TT-BTC – sổ hộ kinh doanh =====
+function H2c(c, from, to) { // Sổ chi tiết doanh thu, chi phí: (3) = (1) - (2); (4) thuế TNCN = (3) x thuế suất
+  const d = S2b(c, from, to), p = pnl(c, from, to);
+  const rev = d.tong_thu_nhap, cp = d.tong_chi_phi, diff = rev - cp;
+  return { ...d, chenh_lech: r0(diff), thue_suat: c.company.cit_rate || 0, thue_tncn: r0(Math.max(0, diff) * (c.company.cit_rate || 0) / 100), thue_gtgt_truc_tiep: r0(p.vat) };
+}
+function H2a(c, from, to) { const d = soDoanhThu(c, from, to); return { ...d, vat: r0(vatDirect(c, from, to)), cit: r0(citCalc(c, from, to)), thue_gtgt: vatDirectBlock(c, from, to), thue_tncn: citBlock(c, from, to) }; }
+
 // Danh mục sổ theo chế độ và nhóm
 const TT58_BOOKS = {
   1: ['S1'], 2: ['S2a', 'S2b', 'S2c', 'S2d'], 3: ['S3a', 'S3b'], 4: ['S2b', 'S2c', 'S2d', 'S3b'],
 };
 function bookList(company) { return bookList0(company).concat(TH_BOOKS); }
+const HKD_BOOKS = { 1: ['H1a'], 2: ['H2a'], 3: ['H2b', 'H2c', 'H2d', 'H2e'] };
 function bookList0(company) {
+  if (company.regime === 'HKD') {
+    const req = HKD_BOOKS[company.tt58_group] || [];
+    return [['H1a', 'S1a-HKD Sổ doanh thu bán hàng hóa, dịch vụ'], ['H2a', 'S2a-HKD Sổ doanh thu bán hàng hóa, dịch vụ'], ['H2b', 'S2b-HKD Sổ doanh thu bán hàng hóa, dịch vụ'],
+      ['H2c', 'S2c-HKD Sổ chi tiết doanh thu, chi phí'], ['H2d', 'S2d-HKD Sổ chi tiết vật liệu, dụng cụ, sản phẩm, hàng hóa'], ['H2e', 'S2e-HKD Sổ chi tiết tiền'], ['S4a', 'Sổ chi tiết công nợ (tự chọn)']]
+      .map(([k, n]) => ({ key: k, name: n, required: req.includes(k), optional: !req.includes(k) })).filter(b => b.required || ['H2d', 'H2e', 'S4a'].includes(b.key));
+  }
   if (company.regime === 'TT58') {
     const req = TT58_BOOKS[company.tt58_group] || [];
     const all = [
@@ -793,6 +825,8 @@ function run(companyId, key, q) {
   const c = new Ctx(companyId);
   const from = q.from || `${new Date().getFullYear()}-01-01`, to = q.to || `${new Date().getFullYear()}-12-31`;
   const map = {
+    H1a: () => soDoanhThu(c, from, to), H2a: () => H2a(c, from, to), H2b: () => ({ ...soDoanhThu(c, from, to), vat: r0(vatDirect(c, from, to)), thue_gtgt: vatDirectBlock(c, from, to) }),
+    H2c: () => H2c(c, from, to), H2d: () => soKho(c, from, to, q.item_id, q.wh_id), H2e: () => soTien(c, from, to),
     S1: () => S1(c, from, to), S2a: () => S2a(c, from, to), S3a: () => S3a(c, from, to), S2b: () => S2b(c, from, to),
     S2c: () => soKho(c, from, to, q.item_id, q.wh_id), KHO: () => soKho(c, from, to, q.item_id, q.wh_id), THCP: () => soTHCP(c, from, to), S2d: () => soTien(c, from, to), TIEN: () => soTien(c, from, to),
     S3b: () => S3b(c, from, to), S4a: () => soCongNo(c, from, to), CONGNO: () => soCongNo(c, from, to), S4d: () => S4d(c, from, to),

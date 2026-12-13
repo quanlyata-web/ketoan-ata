@@ -46,7 +46,7 @@ function run(company, from, to) {
   add('warn', 'Bút toán công nợ (131, 331) chưa chọn đối tượng', 'Không lên được sổ chi tiết công nợ theo từng khách hàng, nhà cung cấp.', noPartner.map(v => vlink(v, `${v.number} ngày ${v.date.split('-').reverse().join('/')}: Nợ ${v.debit} / Có ${v.credit}`)));
 
   // 5. Mua hàng từ 5 triệu đồng thanh toán bằng tiền mặt
-  if (company.vat_method === 'KT' || company.regime !== 'TT58' || [2, 4].includes(+company.tt58_group)) {
+  if (company.vat_method === 'KT' || !['TT58', 'HKD'].includes(company.regime) || (company.regime === 'TT58' && [2, 4].includes(+company.tt58_group)) || (company.regime === 'HKD' && +company.tt58_group === 3)) {
     const cashBuy = db.prepare(`SELECT v.*, p.name pn FROM vouchers v JOIN cash_accounts c ON c.id=v.cash_account_id LEFT JOIN partners p ON p.id=v.partner_id
       WHERE v.company_id=? AND v.type='MUA' AND c.kind='TM' AND v.total + v.vat_total >= ? AND v.date BETWEEN ? AND ? ORDER BY v.date`).all(cid, VAT_CASH_LIMIT, from, to);
     const cashPay = db.prepare(`SELECT j.voucher_id, v.number, j.date, j.amount, p.name pn FROM journal j JOIN vouchers v ON v.id=j.voucher_id JOIN cash_accounts c ON c.id=j.credit_cash_id LEFT JOIN partners p ON p.id=j.debit_partner_id

@@ -3,7 +3,7 @@
 // Nhận cả file mẫu của phần mềm lẫn file xuất danh mục từ phần mềm khác (so khớp tên cột không dấu).
 const { db, tx } = require('./db');
 const X = require('./xlsx');
-const { MAP } = require('./charts');
+const { MAP, isSimple } = require('./charts');
 
 const COLS = {
   partners: {
@@ -142,7 +142,7 @@ function run(company, buf, { apply = false, target = null, saveOpenings } = {}) 
             const pt = db.prepare('SELECT * FROM partners WHERE company_id=? AND (upper(code)=upper(?) OR (tax_code<>\'\' AND tax_code=?))').get(cid, code, code);
             if (!pt) { err(p.sheet, row._row, `Không tìm thấy đối tượng mã "${code}" (khai trong sheet Khách hàng, NCC)`); continue; }
             const a = acc || (pt.is_customer ? '131' : pt.is_supplier ? '331' : pt.is_employee ? '141' : '131');
-            if (company.regime !== 'TT58' && !accts.has(a)) { err(p.sheet, row._row, `TK ${a} không có trong hệ thống tài khoản của DN`); continue; }
+            if (!isSimple(company) && !accts.has(a)) { err(p.sheet, row._row, `TK ${a} không có trong hệ thống tài khoản của DN`); continue; }
             rows.push({ partner_id: pt.id, account: a, side, amount });
           } else if (T === 'TONKHO') {
             const it = db.prepare('SELECT * FROM items WHERE company_id=? AND upper(code)=upper(?)').get(cid, code);
@@ -151,7 +151,7 @@ function run(company, buf, { apply = false, target = null, saveOpenings } = {}) 
             rows.push({ item_id: it.id, qty, amount, side: 'D' });
           } else {
             if (!acc) { err(p.sheet, row._row, 'Thiếu số hiệu tài khoản'); continue; }
-            if (company.regime !== 'TT58' && !accts.has(acc)) { err(p.sheet, row._row, `TK ${acc} không có trong hệ thống tài khoản của DN`); continue; }
+            if (!isSimple(company) && !accts.has(acc)) { err(p.sheet, row._row, `TK ${acc} không có trong hệ thống tài khoản của DN`); continue; }
             if (/^(111|112)/.test(acc)) { const ca = cash.find(x => x.account_code === acc.slice(0, 3) || acc.startsWith(x.account_code)); if (ca) { rows.push({ cash_account_id: ca.id, side: 'D', amount }); td += amount; continue; } }
             rows.push({ account: acc, side, amount });
           }
@@ -173,7 +173,7 @@ function run(company, buf, { apply = false, target = null, saveOpenings } = {}) 
 }
 
 function template(company) {
-  const tt58 = company.regime === 'TT58';
+  const tt58 = isSimple(company);
   return X.write([
     { name: 'KhachHang_NCC', widths: [12, 40, 16, 40, 14, 12, 10, 12], rows: [['Mã', 'Tên', 'MST', 'Địa chỉ', 'Điện thoại', 'Khách hàng', 'NCC', 'Nhân viên'],
       ['KH0001', 'Công ty TNHH ABC', '0312345678', '12 Nguyễn Huệ, Q.1, TP.HCM', '0909000000', 'x', '', ''], ['NCC0001', 'Công ty CP XYZ', '0398765432', '', '', '', 'x', '']] },

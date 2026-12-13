@@ -66,7 +66,9 @@ function planFor(c, y) {
     }
   };
   per('GTGT', c.vat_period); per('TNCN', c.pit_period);
-  if (c.annual_tasks && `${y}-12` >= startYm) {
+  if (c.regime === 'HKD') { // hộ kinh doanh: không lập BCTC, không quyết toán TNDN
+    if (c.annual_tasks && +c.tt58_group === 3 && `${y}-12` >= startYm) out.push({ kind: 'QTTNCN', period: String(y), title: `Quyết toán thuế TNCN hộ kinh doanh năm ${y}`, due_date: dueAnnual(y) });
+  } else if (c.annual_tasks && `${y}-12` >= startYm) {
     const d = dueAnnual(y);
     out.push({ kind: 'BCTC', period: String(y), title: `${KINDS.BCTC} ${y}`, due_date: d });
     out.push({ kind: 'QTTNDN', period: String(y), title: `${KINDS.QTTNDN} năm ${y}`, due_date: d });
