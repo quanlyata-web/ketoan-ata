@@ -558,6 +558,10 @@ co.get('/vat-return/xml', (req, res) => {
     res.set({ 'Content-Type': 'application/xml; charset=utf-8', 'Content-Disposition': `attachment; filename="${r.name}"` }).send(r.xml);
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
+// In phiếu thu, chi, nhập kho, xuất kho
+co.get('/print-docs', wrap(req => require('./src/printdocs').docs(req.company, {
+  vids: req.query.vid ? String(req.query.vid).split(',').map(Number).filter(Boolean).slice(0, 500) : null,
+  from: req.query.from || '1900-01-01', to: req.query.to || '2999-12-31', kinds: req.query.kinds ? String(req.query.kinds).split(',') : null })));
 co.get('/dashboard', wrap(req => R.dashboard(cid(req), req.query.from, req.query.to)));
 co.get('/audit', managerOnly, wrap(req => db.prepare('SELECT a.*, u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id WHERE company_id=? ORDER BY a.id DESC LIMIT 300').all(cid(req))));
 

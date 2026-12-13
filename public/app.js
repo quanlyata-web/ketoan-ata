@@ -42,7 +42,7 @@ function shell(active, content) {
     ${L('/cat/partners', 'Khách hàng, NCC')}${L('/cat/items', 'Hàng hóa, dịch vụ')}${L('/cat/cash_accounts', 'Quỹ tiền, ngân hàng')}${L('/cat/warehouses', 'Kho')}${L('/cat/cost_objects', 'Đối tượng THCP')}${L('/cat/business_lines', 'Ngành nghề, tỷ lệ thuế')}
     ${tt58 ? '' : L('/accounts', 'Hệ thống tài khoản')}${L('/openings', 'Số dư đầu kỳ')}
     <div class="grp">Tài sản</div>${L('/cat/assets', 'TSCĐ, CCDC, CP trả trước')}${L('/khauhao', 'Khấu hao, phân bổ')}
-    <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tokhai', 'Tờ khai thuế GTGT')}
+    <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}${L('/inphieu', 'In phiếu thu, chi, nhập, xuất')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tokhai', 'Tờ khai thuế GTGT')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
     ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Đổi mật khẩu')}
   </nav><div class="side-mask" id="sidemask"></div><div><div class="top">
@@ -294,7 +294,7 @@ on(/^\/voucher\/(new\/\w+|\d+)$/, async (arg) => {
   page(['BAN', 'MUA', 'KHAC'].includes(T) ? '/hachtoan/' + { BAN: 'BR', MUA: 'MV', KHAC: 'KHAC' }[T] : '/vouchers/' + T, `${['BAN', 'MUA', 'KHAC'].includes(T) ? htTabs({ BAN: 'BR', MUA: 'MV', KHAC: 'KHAC' }[T]) : ''}<h${['BAN', 'MUA', 'KHAC'].includes(T) ? 2 : 1}>${esc(m.types[T])} ${v.id ? '– ' + esc(v.number) : '(mới)'}</h${['BAN', 'MUA', 'KHAC'].includes(T) ? 2 : 1}>
     <div class="card">${header}</div><div class="card" id="lines"></div>
     ${v.entries?.length && !tt58 ? `<div class="card"><h2 style="margin-top:0">Bút toán</h2><table><tr><th>TK Nợ</th><th>TK Có</th><th>Số tiền</th><th>Diễn giải</th></tr>${v.entries.map(e => `<tr><td class="c">${e.debit}</td><td class="c">${e.credit}</td><td class="n">${fmt(e.amount)}</td><td>${esc(e.description)}${e.src === 'cost' ? ' <span class="tag">tự tính</span>' : ''}</td></tr>`).join('')}</table></div>` : ''}
-    <div class="row noprint" style="gap:8px">${canWrite() ? `<button class="pri" id="save">Lưu chứng từ</button>${v.id ? '<button class="danger" id="del">Xóa</button>' : ''}<button id="savenew">Lưu và thêm mới</button>` : ''}<a class="btn" href="${backOf(T)}">Quay lại</a></div>`);
+    <div class="row noprint" style="gap:8px">${canWrite() ? `<button class="pri" id="save">Lưu chứng từ</button>${v.id ? '<button class="danger" id="del">Xóa</button>' : ''}<button id="savenew">Lưu và thêm mới</button>` : ''}${v.id ? `<a class="btn" href="#/inphieu/${v.id}">In phiếu</a>` : ''}<a class="btn" href="${backOf(T)}">Quay lại</a></div>`);
   draw();
   let prevPartner = hdrPartner(), prevCash = cashCode() || (T === 'BAN' ? '131' : '331');
   $('#f_partner')?.addEventListener('change', () => { const np = hdrPartner(); for (const l of lines) { const k = T === 'BAN' ? 'debit_partner_id' : T === 'MUA' ? 'credit_partner_id' : null; if (k && (!l[k] || l[k] == prevPartner)) l[k] = np; } prevPartner = np; draw(); });
@@ -834,6 +834,46 @@ on(/^\/tokhai$/, async () => {
   $$('[data-ct]').forEach(el => el.onchange = () => { TK.ov[el.dataset.ct] = Math.round(+el.value.replace(/[^\d-]/g, '') || 0); route(); });
   $$('tr[data-id]').forEach(x => x.onclick = () => location.hash = '#/voucher/' + x.dataset.id);
 });
+
+// ---------------- In phiếu thu, chi, nhập kho, xuất kho ----------------
+const PD_LAW = { HKD: 'Thông tư số 152/2025/TT-BTC ngày 31/12/2025', TT58: 'Thông tư số 58/2026/TT-BTC ngày 25/5/2026', TT133: 'Thông tư số 133/2016/TT-BTC ngày 26/8/2016', TT99: 'Thông tư số 99/2025/TT-BTC ngày 27/10/2025', TT200: 'Thông tư số 200/2014/TT-BTC ngày 22/12/2014', TT24: 'Thông tư số 24/2024/TT-BTC ngày 17/4/2024' };
+function printDoc(d, co) {
+  const [y, mo, da] = d.date.split('-');
+  const cash = d.kind === 'PT' || d.kind === 'PC';
+  const sig = cash ? (d.kind === 'PT' ? ['Giám đốc', 'Kế toán trưởng', 'Người nộp tiền', 'Người lập phiếu', 'Thủ quỹ'] : ['Giám đốc', 'Kế toán trưởng', 'Thủ quỹ', 'Người lập phiếu', 'Người nhận tiền'])
+    : d.kind === 'NK' ? ['Người lập phiếu', 'Người giao hàng', 'Thủ kho', 'Kế toán trưởng'] : ['Người lập phiếu', 'Người nhận hàng', 'Thủ kho', 'Kế toán trưởng', 'Giám đốc'];
+  const acc = d.debit || d.credit ? `<div class="pd-acc">Nợ: ${esc(d.debit)}<br>Có: ${esc(d.credit)}</div>` : '';
+  const body = cash ? `<p>Họ và tên người ${d.kind === 'PT' ? 'nộp' : 'nhận'} tiền: <b>${esc(d.person)}</b></p><p>Địa chỉ: ${esc(d.address || '')}</p>
+      <p>Lý do ${d.kind === 'PT' ? 'nộp' : 'chi'}: ${esc(d.reason)}</p><p>Số tiền: <b>${fmt0(d.amount)}</b> đồng &nbsp; (Viết bằng chữ): <i>${esc(d.words)}</i></p><p>Kèm theo: ........ chứng từ gốc${d.invoice_no ? ' (hóa đơn số ' + esc(d.invoice_no) + ')' : ''}.</p>`
+    : `<p>- Họ và tên người ${d.kind === 'NK' ? 'giao' : 'nhận'} hàng: <b>${esc(d.person)}</b></p><p>- ${d.kind === 'NK' ? 'Theo' : 'Lý do xuất kho'}: ${esc(d.reason)}${d.invoice_no ? ' – hóa đơn số ' + esc(d.invoice_no) : ''}</p><p>- ${d.kind === 'NK' ? 'Nhập tại' : 'Xuất tại'} kho: ${esc(d.warehouse || '')}</p>
+      <table class="pd-t"><tr><th>STT</th><th>Tên, nhãn hiệu, quy cách, phẩm chất vật tư, dụng cụ, sản phẩm, hàng hóa</th><th>Mã số</th><th>ĐVT</th><th>Số lượng</th><th>Đơn giá</th><th>Thành tiền</th></tr>
+      ${d.lines.map((l, i) => `<tr><td class="c">${i + 1}</td><td>${esc(l.name)}</td><td>${esc(l.code)}</td><td class="c">${esc(l.unit)}</td><td class="n">${fmtQ(l.qty)}</td><td class="n">${fmt0(l.price)}</td><td class="n">${fmt0(l.amount)}</td></tr>`).join('')}
+      <tr><td></td><td><b>Cộng</b></td><td></td><td></td><td></td><td></td><td class="n"><b>${fmt0(d.amount)}</b></td></tr></table>
+      <p>- Tổng số tiền (viết bằng chữ): <i>${esc(d.words)}</i></p><p>- Số chứng từ gốc kèm theo: ........</p>`;
+  return `<div class="pdoc"><div class="pd-head"><div><b>Đơn vị:</b> ${esc(co.name)}<br><b>Địa chỉ:</b> ${esc(co.address || '')}${co.tax_code ? `<br><b>MST:</b> ${esc(co.tax_code)}` : ''}</div>
+    <div style="text-align:center"><b>Mẫu số ${d.form}</b><br><i>(${['TT133', 'TT99', 'TT200'].includes(co.regime) ? `Ban hành theo ${PD_LAW[co.regime]} của Bộ Tài chính` : 'Mẫu tham khảo, nội dung theo Điều 16 Luật Kế toán số 88/2015/QH13'})</i></div></div>
+    <div class="pd-title"><div></div><div style="text-align:center"><h2>${d.title}</h2><i>Ngày ${da} tháng ${mo} năm ${y}</i><br>Số: ${esc(d.number)}</div>${acc}</div>
+    ${body}
+    <div class="pd-sign" style="grid-template-columns:repeat(${sig.length},1fr)">${sig.map(s => `<div><b>${s}</b><br><i>(Ký, họ tên${s === 'Giám đốc' ? ', đóng dấu' : ''})</i></div>`).join('')}</div>
+    ${cash ? `<p class="pd-foot">${d.kind === 'PT' ? 'Đã nhận đủ số tiền' : 'Đã nhận đủ số tiền'} (viết bằng chữ): ............................................................</p>` : ''}</div>`;
+}
+async function inPhieu(q, single) {
+  if (needCompany()) return;
+  const co = S.meta.company;
+  const ds = await api('GET', C('/print-docs?' + new URLSearchParams(q)));
+  const PK = { PT: 'Phiếu thu', PC: 'Phiếu chi', NK: 'Phiếu nhập kho', XK: 'Phiếu xuất kho' };
+  const sel = (q.kinds || 'PT,PC,NK,XK').split(',');
+  page('/inphieu', `<h1 class="noprint">In phiếu thu, chi, nhập kho, xuất kho</h1>
+    <div class="toolbar noprint">${single ? `<a class="btn" href="#/voucher/${q.vid}">Quay lại chứng từ</a>` : `${periodPicker()}<div><label>Loại phiếu</label><div style="display:flex;gap:10px;padding-top:6px">${Object.entries(PK).map(([k, n]) => `<label style="display:flex;gap:4px;align-items:center;margin:0"><input type="checkbox" data-pk="${k}" ${sel.includes(k) ? 'checked' : ''}>${n}</label>`).join('')}</div></div><button id="ref">Xem</button>`}
+    <span style="flex:1"></span><button class="pri" onclick="print()" ${ds.length ? '' : 'disabled'}>In ${ds.length} phiếu</button></div>
+    ${ds.length ? '' : `<div class="card mut">${single ? 'Chứng từ này không có thu chi tiền mặt hay nhập, xuất kho nên không có phiếu để in.' : 'Không có phiếu nào trong kỳ đã chọn.'}</div>`}
+    <p class="mut noprint">Phiếu thu, chi chỉ lập cho quỹ tiền mặt (giao dịch ngân hàng dùng giấy báo của ngân hàng). Khi in, chọn khổ A4 (phiếu thu, chi có thể chọn A5).</p>
+    ${ds.map(d => printDoc(d, co)).join('')}`);
+  if (!single) bindPeriod(() => { QP.kinds = $$('[data-pk]').filter(x => x.checked).map(x => x.dataset.pk).join(','); route(); });
+}
+const QP = { kinds: 'PT,PC,NK,XK' };
+on(/^\/inphieu$/, async () => inPhieu({ from: Q.from, to: Q.to, kinds: QP.kinds }));
+on(/^\/inphieu\/(\d+)$/, async (vid) => inPhieu({ vid }, true));
 
 // ---------------- Rà soát sai sót ----------------
 on(/^\/ruasoat$/, async () => {
