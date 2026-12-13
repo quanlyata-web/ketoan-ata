@@ -86,7 +86,7 @@ function renderLogin() {
     <div style="margin-bottom:14px"><label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="showp"> Hiện mật khẩu (dùng khi gõ qua Remote Desktop)</label></div>
     <button class="pri" id="go" style="width:100%">Đăng nhập</button></div>`;
   const go = async () => { try { await api('POST', '/login', { username: $('#u').value, password: $('#p').value }); S.me = null; location.hash = '#/'; route(); } catch (e) { toast(e.message, true); } };
-  $('#go').onclick = go; $('#showp').onchange = e => $('#p').type = e.target.checked ? 'text' : 'password'; $('#p').onkeydown = e => e.key === 'Enter' && go();
+  $('#go').onclick = go; $('#showp').onchange = e => $('#p').type = e.target.checked ? 'text' : 'password'; $('#p').onkeydown = e => { if (e.key === 'Enter') go(); };
 }
 
 // ---------------- Tổng quan ----------------
@@ -153,7 +153,7 @@ async function voucherList(type, active, head) {
     ${list.map(v => `<tr class="click" data-id="${v.id}"><td class="c">${dvn(v.date)}</td><td>${esc(v.number)}</td>${['BAN', 'MUA'].includes(type) ? `<td>${esc(v.invoice_no || (v.has_invoice ? '' : 'Bảng kê'))}</td>` : ''}<td>${esc(v.partner_name || '')}</td><td>${esc(v.description)}</td><td class="n">${fmt(v.total)}</td>${['BAN', 'MUA'].includes(type) ? `<td class="n">${fmt(v.vat_total)}</td>` : ''}<td>${esc(v.created_by_name || '')}</td></tr>`).join('') || '<tr><td colspan="8" class="c mut">Chưa có chứng từ trong kỳ</td></tr>'}
     <tr class="b"><td colspan="${['BAN', 'MUA'].includes(type) ? 5 : 4}">Tổng cộng (${list.length} chứng từ)</td><td class="n">${fmt(list.reduce((s, v) => s + v.total, 0))}</td>${['BAN', 'MUA'].includes(type) ? `<td class="n">${fmt(list.reduce((s, v) => s + v.vat_total, 0))}</td>` : ''}<td></td></tr></table></div>`);
   bindPeriod(() => route());
-  $('#vq').onkeydown = e => e.key === 'Enter' && route();
+  $('#vq').onkeydown = e => { if (e.key === 'Enter') route(); };
   $$('tr[data-id]').forEach(tr => tr.onclick = () => location.hash = '#/voucher/' + tr.dataset.id);
 }
 
