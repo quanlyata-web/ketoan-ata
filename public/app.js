@@ -43,7 +43,8 @@ function shell(active, content) {
     <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
     ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${L('/password', 'Đổi mật khẩu')}
-  </nav><div><div class="top">
+  </nav><div class="side-mask" id="sidemask"></div><div><div class="top">
+    <button id="menubtn" class="menubtn" aria-label="Mở menu">☰</button>
     <select id="cosel">${opts(S.me.companies, 'id', c => `${c.name}${c.tax_code ? ' – ' + c.tax_code : ''} (${c.regime})`, S.cid, S.me.companies.length ? undefined : '— Chưa có doanh nghiệp —')}</select>
     ${m ? `<span class="tag">${esc(m.regime.name)}${tt58 ? ' · Nhóm ' + m.company.tt58_group : ''}</span>${m.company.locked_until ? `<span class="tag warn">Khóa sổ đến ${dvn(m.company.locked_until)}</span>` : ''}<span class="tag">${{ quanly: 'Quản lý', ketoan: 'Kế toán', xem: 'Chỉ xem' }[m.role]}</span>` : ''}
     <span class="sp"></span><span>${esc(S.me.user.full_name || S.me.user.username)}</span><button id="logout">Đăng xuất</button>
@@ -52,6 +53,8 @@ function shell(active, content) {
 async function loadMeta() { S.meta = S.cid ? await api('GET', C('/meta')) : null; }
 function bindShell() {
   $('#cosel')?.addEventListener('change', async e => { S.cid = +e.target.value; localStorage.setItem('cid', S.cid); await loadMeta(); location.hash = '#/'; route(); });
+  const tog = () => $('.layout')?.classList.toggle('menu-open');
+  $('#menubtn')?.addEventListener('click', tog); $('#sidemask')?.addEventListener('click', tog);
   $('#logout')?.addEventListener('click', async () => { await api('POST', '/logout'); S.me = null; location.hash = '#/login'; });
 }
 
