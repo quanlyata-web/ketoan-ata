@@ -522,6 +522,18 @@ co.post('/import/einvoice', (req, res) => {
     res.json(r);
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
+// ---------- Nhập sao kê ngân hàng (Excel) -> chứng từ báo có / báo nợ ----------
+const BK = require('./src/bank');
+co.post('/import/bank', (req, res) => {
+  try {
+    const b = req.body || {}, buf = fileBuf(b);
+    if (!b.apply) return res.json(BK.analyze(req.company, b.cash_account_id, buf));
+    if (req.role === 'xem') throw new Error('Tài khoản chỉ có quyền xem');
+    const r = BK.apply(req.company, req.user.id, b.cash_account_id, buf, b.selected || [], b.decisions || {});
+    req._audited = 1; audit(cid(req), req.user.id, 'Nhập sao kê ngân hàng', `${b.name || ''}: ${r.created} chứng từ, ${r.skipped} dòng bỏ qua`.slice(0, 300), req.ip);
+    res.json(r);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 co.post('/import/catalog', (req, res) => {
   try {
     const apply = !!req.body.apply;

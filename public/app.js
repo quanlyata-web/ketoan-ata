@@ -177,7 +177,7 @@ async function voucherList(type, active, head) {
   const list = await api('GET', C(`/vouchers?type=${type}&from=${Q.from}&to=${Q.to}&q=${encodeURIComponent(q)}`));
   page(active, `${head}
     <div class="toolbar">${periodPicker()}<div><label>Tìm kiếm</label><input id="vq" value="${esc(q)}" placeholder="Số CT, đối tượng, diễn giải"></div><button id="ref">Lọc</button>
-    <span style="flex:1"></span>${canWrite() && ['BAN', 'MUA'].includes(type) ? `<a class="btn" href="#/nhaphd/${type}">Nhập hóa đơn điện tử</a>` : ''}${canWrite() ? `<a class="btn pri" href="#/voucher/new/${type}">+ Thêm mới</a>` : ''}</div>
+    <span style="flex:1"></span>${canWrite() && ['BAN', 'MUA'].includes(type) ? `<a class="btn" href="#/nhaphd/${type}">Nhập hóa đơn điện tử</a>` : ''}${canWrite() && type === 'KHAC' ? `<a class="btn" href="#/saoke">Nhập sao kê ngân hàng</a>` : ''}${canWrite() ? `<a class="btn pri" href="#/voucher/new/${type}">+ Thêm mới</a>` : ''}</div>
     <div class="card"><table><tr><th>Ngày</th><th>Số CT</th>${['BAN', 'MUA'].includes(type) ? '<th>Số HĐ</th>' : ''}<th>Đối tượng</th><th>Diễn giải</th><th>Số tiền</th>${['BAN', 'MUA'].includes(type) ? '<th>Thuế GTGT</th>' : ''}<th>Người lập</th></tr>
     ${list.map(v => `<tr class="click" data-id="${v.id}"><td class="c">${dvn(v.date)}</td><td>${esc(v.number)}</td>${['BAN', 'MUA'].includes(type) ? `<td>${esc(v.invoice_no || (v.has_invoice ? '' : 'Bảng kê'))}</td>` : ''}<td>${esc(v.partner_name || '')}</td><td>${esc(v.description)}</td><td class="n">${fmt(v.total)}</td>${['BAN', 'MUA'].includes(type) ? `<td class="n">${fmt(v.vat_total)}</td>` : ''}<td>${esc(v.created_by_name || '')}</td></tr>`).join('') || '<tr><td colspan="8" class="c mut">Chưa có chứng từ trong kỳ</td></tr>'}
     <tr class="b"><td colspan="${['BAN', 'MUA'].includes(type) ? 5 : 4}">Tổng cộng (${list.length} chứng từ)</td><td class="n">${fmt(list.reduce((s, v) => s + v.total, 0))}</td>${['BAN', 'MUA'].includes(type) ? `<td class="n">${fmt(list.reduce((s, v) => s + v.vat_total, 0))}</td>` : ''}<td></td></tr></table></div>`);
@@ -695,6 +695,58 @@ on(/^\/nhaphd\/(BAN|MUA)$/, async (T) => {
     try { files = await Promise.all(fl.map(async f => ({ name: f.name, data: await readFileB64(f) }))); A = await api('POST', C('/import/einvoice'), { files, dir: T }); draw(); }
     catch (e2) { $('#hres').innerHTML = `<div class="card"><span class="tag warn">${esc(e2.message)}</span></div>`; }
   };
+});
+
+// ---------------- Nhập sao kê ngân hàng ----------------
+on(/^\/saoke$/, async () => {
+  if (needCompany()) return;
+  const m = S.meta, tt58 = isTT58(), banks = m.cash.filter(c => c.kind === 'NH');
+  page('/hachtoan/KHAC', `${htTabs('KHAC')}<h2>Nhập sao kê tài khoản ngân hàng</h2>
+    <div class="card"><p class="mut" style="margin-top:0">Tải file sao kê <b>Excel (.xlsx)</b> từ internet banking (Vietcombank, ACB, Techcombank, BIDV, VietinBank, MB, Sacombank...). Phần mềm tự nhận các cột Ngày, Số tiền ghi nợ/ghi có, Nội dung; gợi ý loại giao dịch và khách hàng, nhà cung cấp theo nội dung chuyển khoản; báo dòng đã nhập trước đó. Mỗi dòng được chọn sẽ ghi thành một chứng từ nghiệp vụ khác (báo có / báo nợ).</p>
+    ${banks.length ? `<div class="row"><div><label>Tài khoản ngân hàng</label><select id="bk_a">${opts(banks, 'id', c => `${c.name}${c.bank_no ? ' – ' + c.bank_no : ''}`, banks[0].id)}</select></div><div class="w2"><label>File sao kê (.xlsx)</label><input type="file" id="bk_f" accept=".xlsx"></div></div>`
+    : '<p class="tag warn">Chưa khai báo tài khoản ngân hàng. Vào Danh mục &gt; Quỹ tiền, ngân hàng để thêm (loại Ngân hàng).</p>'}</div><div id="bk_r"></div>`);
+  if (!banks.length) return;
+  let b64 = null, name = '', A = null, dec = {};
+  const draw = () => {
+    const ST = { new: '<span class="tag req">Mới</span>', done: '<span class="tag">Đã nhập</span>', match: '<span class="tag warn">Có thể trùng</span>', error: '<span class="tag warn">Lỗi</span>' };
+    const kindOpts = (o, v) => Object.entries(A.kinds).filter(([, k]) => !k.dir || k.dir === Math.sign(o.amount)).map(([id, k]) => `<option value="${id}" ${id === v ? 'selected' : ''}>${k.name}</option>`).join('');
+    const cur = o => ({ ...o.sug, ...(dec[o.i] || {}) });
+    const nNew = A.rows.filter(o => o.status === 'new' || o.status === 'match').length;
+    const close = A.book_open + A.total_in - A.total_out;
+    $('#bk_r').innerHTML = `<div class="card"><p style="margin:0">Sheet <b>${esc(A.sheet)}</b>: ${A.rows.length} giao dịch từ ${dvn(A.from)}. Tổng tiền vào <b>${fmt0(A.total_in)}</b>, tiền ra <b>${fmt0(A.total_out)}</b>.
+      Số dư trên sổ trước ngày ${dvn(A.from)}: <b>${fmt0(A.book_open)}</b>, số dư sau khi nhập đủ: <b>${fmt0(close)}</b>. Đối chiếu với số dư cuối trên sao kê.</p></div>
+      ${!tt58 ? `<datalist id="dlacc">${leafAccounts().map(a => `<option value="${a.code}">${esc(a.name)}</option>`).join('')}</datalist>` : ''}
+      <div class="card"><table class="lines"><tr><th><input type="checkbox" id="bk_all" checked></th><th>Ngày</th><th>Nội dung</th><th class="n">Tiền vào</th><th class="n">Tiền ra</th><th>Loại giao dịch</th><th>Đối tượng</th>${tt58 ? '' : '<th>TK đối ứng</th>'}<th>Tình trạng</th></tr>
+      ${A.rows.map(o => { const d = cur(o), K = A.kinds[d.kind] || {}, can = o.status === 'new' || o.status === 'match';
+        return `<tr><td>${can ? `<input type="checkbox" data-sel="${o.i}" ${o.status === 'new' ? 'checked' : ''}>` : ''}</td><td class="c" style="white-space:nowrap">${dvn(o.date)}</td><td style="padding:6px 8px;max-width:360px">${esc(o.description)}${o.ref ? `<br><small class="mut">${esc(o.ref)}</small>` : ''}</td>
+        <td class="n">${o.amount > 0 ? fmt(o.amount) : ''}</td><td class="n">${o.amount < 0 ? fmt(-o.amount) : ''}</td>
+        <td>${can ? `<select data-i="${o.i}" data-f="kind">${kindOpts(o, d.kind)}</select>` : ''}</td>
+        <td>${can && K.partner ? `<select data-i="${o.i}" data-f="partner_id">${opts(m.partners, 'id', p => `${p.code} – ${p.name}`, d.partner_id, '— Chọn —')}</select>` : ''}</td>
+        ${tt58 ? '' : `<td>${can && d.kind !== 'bo_qua' ? `<input data-i="${o.i}" data-f="account" list="dlacc" value="${esc(d.account || '')}" placeholder="${esc(K.acc || '')}" title="Để trống: dùng TK ${esc(K.acc || '')}" style="width:80px">` : ''}</td>`}
+        <td>${ST[o.status]}${o.msg ? `<br><small class="mut">${esc(o.msg)}</small>` : ''}</td></tr>`; }).join('')}</table>
+      ${nNew ? `<button class="pri" id="bk_ok" style="margin-top:12px">Ghi chứng từ cho các dòng đã chọn</button>` : ''}</div>`;
+    $$('[data-i]').forEach(el => el.onchange = () => {
+      const i = +el.dataset.i, f = el.dataset.f; dec[i] = { ...(dec[i] || {}), [f]: f === 'partner_id' ? (+el.value || null) : el.value };
+      if (f === 'kind') { dec[i].account = ''; draw(); }
+    });
+    if ($('#bk_all')) $('#bk_all').onchange = e => $$('[data-sel]').forEach(x => x.checked = e.target.checked);
+    if ($('#bk_ok')) $('#bk_ok').onclick = async () => {
+      const selected = $$('[data-sel]').filter(x => x.checked).map(x => +x.dataset.sel);
+      if (!selected.length) return toast('Chưa chọn dòng nào', true);
+      $('#bk_ok').disabled = true;
+      try {
+        const r = await api('POST', C('/import/bank'), { file: b64, name, cash_account_id: $('#bk_a').value, apply: true, selected, decisions: dec });
+        toast(`Đã ghi ${r.created} chứng từ${r.skipped ? `, bỏ qua ${r.skipped} dòng` : ''}`); location.hash = '#/hachtoan/KHAC';
+      } catch (e) { toast(e.message, true); $('#bk_ok').disabled = false; }
+    };
+  };
+  const load = async () => {
+    if (!b64) return; $('#bk_r').innerHTML = '<div class="card mut">Đang đọc file...</div>';
+    try { A = await api('POST', C('/import/bank'), { file: b64, name, cash_account_id: $('#bk_a').value }); dec = {}; draw(); }
+    catch (e) { $('#bk_r').innerHTML = `<div class="card"><span class="tag warn">${esc(e.message)}</span></div>`; }
+  };
+  $('#bk_f').onchange = async e => { const f = e.target.files[0]; if (!f) return; name = f.name; b64 = await readFileB64(f); load(); };
+  $('#bk_a').onchange = load;
 });
 
 // ---------------- Rà soát sai sót ----------------
