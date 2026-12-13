@@ -283,7 +283,7 @@ function seedCompany(cid, regime) {
   const bl = db.prepare('INSERT INTO business_lines (company_id, name, vat_pct, cit_pct) VALUES (?,?,?,?)');
   for (const [n, v, c] of (regime === 'HKD' ? HKD_LINES : DEFAULT_LINES)) bl.run(cid, n, v, c);
 }
-const COMPANY_FIELDS = ['name', 'tax_code', 'address', 'legal_rep', 'chief_accountant', 'regime', 'tt58_group', 'vat_method', 'cit_method', 'cit_rate', 'start_date', 'vat_period', 'pit_period', 'annual_tasks'];
+const COMPANY_FIELDS = ['name', 'tax_code', 'address', 'legal_rep', 'chief_accountant', 'regime', 'tt58_group', 'vat_method', 'cit_method', 'cit_rate', 'start_date', 'vat_period', 'pit_period', 'annual_tasks', 'pay_days'];
 function normCompany(b) {
   const o = {}; for (const f of COMPANY_FIELDS) o[f] = b[f] ?? null;
   if (!o.name) throw new Error('Nhập tên doanh nghiệp');
@@ -303,6 +303,7 @@ function normCompany(b) {
   o.vat_period = ['M', 'Q'].includes(o.vat_period) ? o.vat_period : (o.vat_period === '' ? '' : 'Q');
   o.pit_period = ['M', 'Q'].includes(o.pit_period) ? o.pit_period : '';
   o.annual_tasks = o.annual_tasks === null ? 1 : (+o.annual_tasks ? 1 : 0);
+  o.pay_days = o.pay_days === null || o.pay_days === '' || o.pay_days === undefined ? 30 : Math.max(0, Math.min(3650, Math.round(+o.pay_days) || 0));
   o.start_date = o.start_date || (o.regime === 'TT200' ? '2025-01-01' : '2027-01-01');
   const maxD = REGIMES[o.regime].max_date;
   if (maxD && o.start_date > maxD) throw new Error(`${REGIMES[o.regime].name}. Ngày bắt đầu hạch toán không được sau ${maxD.split('-').reverse().join('/')}; từ năm 2026 chọn TT 99/2025/TT-BTC.`);
@@ -396,7 +397,7 @@ co.put('/lock', managerOnly, wrap(req => {
 
 // Danh mục chung: partners, items, cash_accounts, business_lines
 const CATALOGS = {
-  partners: ['code', 'name', 'tax_code', 'address', 'phone', 'is_customer', 'is_supplier', 'is_employee'],
+  partners: ['code', 'name', 'tax_code', 'address', 'phone', 'is_customer', 'is_supplier', 'is_employee', 'pay_days'],
   items: ['code', 'name', 'unit', 'kind', 'sale_price', 'vat_rate', 'bl_id', 'wh_id'],
   warehouses: ['code', 'name', 'address'],
   cost_objects: ['code', 'name', 'kind'],

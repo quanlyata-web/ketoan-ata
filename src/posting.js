@@ -175,18 +175,18 @@ function saveVoucher(company, userId, input, id) {
     const v = {
       type, number, date: input.date, description: input.description || '', partner_id: input.partner_id ? +input.partner_id : null,
       cash_account_id: input.cash_account_id ? +input.cash_account_id : null, cash_account2_id: input.cash_account2_id ? +input.cash_account2_id : null,
-      purpose: input.purpose || null, invoice_no: input.invoice_no || null, invoice_date: input.invoice_date || null,
+      purpose: input.purpose || null, invoice_no: input.invoice_no || null, invoice_date: input.invoice_date || null, due_date: input.due_date || null,
       has_invoice: input.has_invoice === false || input.has_invoice === 0 || input.has_invoice === '0' ? 0 : 1,
       total: lines.reduce((s, l) => s + l.amount, 0), vat_total: lines.reduce((s, l) => s + l.vat_amount, 0),
     };
     if (id) {
-      db.prepare(`UPDATE vouchers SET type=?, number=?, date=?, description=?, partner_id=?, cash_account_id=?, cash_account2_id=?, purpose=?, invoice_no=?, invoice_date=?, has_invoice=?, total=?, vat_total=?, updated_by=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND company_id=?`)
-        .run(v.type, v.number, v.date, v.description, v.partner_id, v.cash_account_id, v.cash_account2_id, v.purpose, v.invoice_no, v.invoice_date, v.has_invoice, v.total, v.vat_total, userId, id, company.id);
+      db.prepare(`UPDATE vouchers SET type=?, number=?, date=?, description=?, partner_id=?, cash_account_id=?, cash_account2_id=?, purpose=?, invoice_no=?, invoice_date=?, has_invoice=?, due_date=?, total=?, vat_total=?, updated_by=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND company_id=?`)
+        .run(v.type, v.number, v.date, v.description, v.partner_id, v.cash_account_id, v.cash_account2_id, v.purpose, v.invoice_no, v.invoice_date, v.has_invoice, v.due_date, v.total, v.vat_total, userId, id, company.id);
       db.prepare('DELETE FROM voucher_lines WHERE voucher_id=?').run(id);
       db.prepare('DELETE FROM journal WHERE voucher_id=?').run(id);
     } else {
-      const r = db.prepare(`INSERT INTO vouchers (company_id, type, number, date, description, partner_id, cash_account_id, cash_account2_id, purpose, invoice_no, invoice_date, has_invoice, total, vat_total, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-        .run(company.id, v.type, v.number, v.date, v.description, v.partner_id, v.cash_account_id, v.cash_account2_id, v.purpose, v.invoice_no, v.invoice_date, v.has_invoice, v.total, v.vat_total, userId);
+      const r = db.prepare(`INSERT INTO vouchers (company_id, type, number, date, description, partner_id, cash_account_id, cash_account2_id, purpose, invoice_no, invoice_date, has_invoice, due_date, total, vat_total, created_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run(company.id, v.type, v.number, v.date, v.description, v.partner_id, v.cash_account_id, v.cash_account2_id, v.purpose, v.invoice_no, v.invoice_date, v.has_invoice, v.due_date, v.total, v.vat_total, userId);
       id = Number(r.lastInsertRowid);
     }
     const insLine = db.prepare(`INSERT INTO voucher_lines (voucher_id, item_id, description, qty, price, amount, vat_rate, vat_amount, bl_id, account, account2, cp_group, partner_id, debit_partner_id, credit_partner_id, debit_wh_id, credit_wh_id, cost_object_id, months) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
