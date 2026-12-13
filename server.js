@@ -529,6 +529,7 @@ co.post('/import/catalog', (req, res) => {
 
 // Sổ sách, báo cáo
 co.get('/reports/:key', wrap(req => R.run(cid(req), req.params.key, req.query)));
+co.get('/checks', wrap(req => require('./src/checks').run(req.company, req.query.from || '1900-01-01', req.query.to || '2999-12-31')));
 co.get('/dashboard', wrap(req => R.dashboard(cid(req), req.query.from, req.query.to)));
 co.get('/audit', managerOnly, wrap(req => db.prepare('SELECT a.*, u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id WHERE company_id=? ORDER BY a.id DESC LIMIT 300').all(cid(req))));
 

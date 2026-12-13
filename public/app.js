@@ -41,7 +41,7 @@ function shell(active, content) {
     ${L('/cat/partners', 'Khách hàng, NCC')}${L('/cat/items', 'Hàng hóa, dịch vụ')}${L('/cat/cash_accounts', 'Quỹ tiền, ngân hàng')}${L('/cat/warehouses', 'Kho')}${L('/cat/cost_objects', 'Đối tượng THCP')}${L('/cat/business_lines', 'Ngành nghề, tỷ lệ thuế')}
     ${tt58 ? '' : L('/accounts', 'Hệ thống tài khoản')}${L('/openings', 'Số dư đầu kỳ')}
     <div class="grp">Tài sản</div>${L('/cat/assets', 'TSCĐ, CCDC, CP trả trước')}${L('/khauhao', 'Khấu hao, phân bổ')}
-    <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}
+    <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
     ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Đổi mật khẩu')}
   </nav><div class="side-mask" id="sidemask"></div><div><div class="top">
@@ -673,6 +673,19 @@ on(/^\/nhaphd\/(BAN|MUA)$/, async (T) => {
   };
 });
 
+// ---------------- Rà soát sai sót ----------------
+on(/^\/ruasoat$/, async () => {
+  if (needCompany()) return;
+  const d = await api('GET', C(`/checks?from=${Q.from}&to=${Q.to}`));
+  const LV = { error: ['Lỗi cần sửa', 'warn'], warn: ['Cảnh báo', ''], info: ['Lưu ý', ''] };
+  page('/ruasoat', `<h1>Rà soát sai sót</h1><p class="mut">Chạy trước khi khóa sổ, lập tờ khai thuế, BCTC. Bấm vào từng dòng để mở chứng từ hoặc sổ liên quan.</p>
+    <div class="toolbar">${periodPicker()}<button id="ref" class="pri">Rà soát</button></div>
+    ${d.checks.length ? '' : '<div class="card"><span class="tag req">Không phát hiện sai sót</span> trong kỳ đã chọn.</div>'}
+    ${d.checks.map(c => `<div class="card"><h2 style="margin-top:0"><span class="tag ${LV[c.level][1]}">${LV[c.level][0]}</span> ${esc(c.title)} (${c.count})</h2><p class="mut">${esc(c.law)}</p>
+      <ul class="chk">${c.items.map(x => `<li>${x.voucher_id ? `<a href="#/voucher/${x.voucher_id}">${esc(x.text)}</a>` : x.report ? `<a href="#/report/${x.report}">${esc(x.text)}</a>` : x.page ? `<a href="#/${x.page}">${esc(x.text)}</a>` : esc(x.text)}</li>`).join('')}</ul>${c.count > c.items.length ? `<p class="mut">… và ${c.count - c.items.length} dòng khác</p>` : ''}</div>`).join('')}`);
+  bindPeriod(() => route());
+});
+
 // ---------------- Công việc, hạn nộp hồ sơ ----------------
 let TQ = { assignee: null, status: 'open', company_id: '', range: '45' };
 const TS_CLASS = { todo: '', doing: 'blue', waiting: 'amber', review: 'violet', done: 'green', skip: 'grey' };
@@ -750,7 +763,7 @@ on(/^\/settings$/, async () => {
   const c = S.meta.company, mgr = S.meta.role === 'quanly';
   const members = mgr ? await api('GET', C('/members')) : null;
   page('/settings', `<h1>Thông tin doanh nghiệp</h1><div class="card">${companyForm(c, members)}${mgr ? '<button class="pri" id="sv" style="margin-top:10px">Lưu thông tin</button>' : ''}</div>
-    <h2>Khóa sổ kế toán</h2><div class="card"><p class="mut">Sau khi khóa sổ, không ai được thêm, sửa, xóa chứng từ có ngày từ ngày khóa trở về trước.</p><div class="row"><div class="sm" style="flex-basis:160px"><label>Khóa sổ đến ngày</label><input type="date" id="lk" value="${c.locked_until || ''}"></div>${mgr ? '<button id="lks">Cập nhật khóa sổ</button>' : ''}</div></div>
+    <h2>Khóa sổ kế toán</h2><div class="card"><p class="mut">Sau khi khóa sổ, không ai được thêm, sửa, xóa chứng từ có ngày từ ngày khóa trở về trước. Nên chạy <a href="#/ruasoat">Rà soát sai sót</a> trước khi khóa sổ.</p><div class="row"><div class="sm" style="flex-basis:160px"><label>Khóa sổ đến ngày</label><input type="date" id="lk" value="${c.locked_until || ''}"></div>${mgr ? '<button id="lks">Cập nhật khóa sổ</button>' : ''}</div></div>
     ${!isTT58() && mgr ? `<h2>Kết chuyển cuối kỳ</h2><div class="card"><p class="mut">Tạo chứng từ nghiệp vụ khác: khấu trừ thuế GTGT, kết chuyển doanh thu, chi phí sang TK 911 và lãi/lỗ sang TK 4212 cho kỳ đang chọn (${dvn(Q.from)} – ${dvn(Q.to)}).</p><button id="kc">Tạo bút toán kết chuyển</button></div>` : ''}
     ${mgr ? '<h2>Nhật ký thao tác</h2><div class="card" id="aud"></div>' : ''}`);
   toggleRegime(); $('#c_regime').onchange = toggleRegime;
