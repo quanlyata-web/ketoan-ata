@@ -157,7 +157,7 @@ app.get('/api/me', wrap(req => {
     : db.prepare('SELECT c.id, c.name, c.tax_code, c.regime, m.role FROM companies c JOIN memberships m ON m.company_id=c.id WHERE m.user_id=? ORDER BY c.name').all(req.user.id);
   const approve = approverCompanies(req.user);
   const pending = approve ? db.prepare("SELECT COUNT(*) n FROM users WHERE status='pending'").get().n : 0;
-  return { user: { ...req.user, can_approve: !!approve }, companies, regimes: REGIMES_PUBLIC, pending, tasks: TK.myCounts(req.user) };
+  return { user: { ...req.user, can_approve: !!approve }, companies, regimes: REGIMES_PUBLIC, pending, tasks: TK.myCounts(req.user), fees: req.user.is_admin ? require('./src/fees').alerts() : null };
 }));
 const REGIMES_PUBLIC = Object.fromEntries(Object.entries(REGIMES).map(([k, v]) => [k, { name: v.name, ready: v.ready, accounts_visible: v.accounts_visible }]));
 
@@ -175,6 +175,16 @@ app.post('/api/me/2fa/disable', wrap(req => {
   if (u.totp_on && !TOTP.check(u.totp_secret, req.body.otp)) throw new Error('Mã OTP không đúng');
   TOTP.disable(u.id); audit(null, u.id, 'Tắt xác thực 2 lớp', u.username, req.ip); return { ok: true };
 }));
+// ---------- Hợp đồng dịch vụ, phí dịch vụ ATA (B6) – chỉ quản trị ----------
+const FE = require('./src/fees');
+app.get('/api/fees/contracts', adminOnly, wrap(() => FE.list()));
+app.post('/api/fees/contracts', adminOnly, wrap(req => ({ id: FE.save(req.body, req.user.id) })));
+app.put('/api/fees/contracts/:id', adminOnly, wrap(req => ({ id: FE.save(req.body, req.user.id, +req.params.id) })));
+app.delete('/api/fees/contracts/:id', adminOnly, wrap(req => { FE.remove(+req.params.id); return { ok: true }; }));
+app.post('/api/fees/generate', adminOnly, wrap(req => FE.generate(req.body.ym)));
+app.get('/api/fees/bills', adminOnly, wrap(req => FE.bills(req.query)));
+app.put('/api/fees/bills/:id', adminOnly, wrap(req => FE.updateBill(+req.params.id, req.body)));
+app.delete('/api/fees/bills/:id', adminOnly, wrap(req => { FE.removeBill(+req.params.id); return { ok: true }; }));
 // ---------- Báo cáo tổng hợp nhiều khách hàng (B7) ----------
 app.get('/api/summary', wrap(req => {
   const from = req.query.from || `${new Date().getFullYear()}-01-01`, to = req.query.to || `${new Date().getFullYear()}-12-31`;
@@ -470,6 +480,7 @@ co.get('/vouchers', wrap(req => {
 }));
 // Đính kèm chứng từ gốc
 const FL = require('./src/files');
+co.use('/files', (req, res, next) => (String(req.query.ref_type || req.body?.ref_type || '') === 'contract' && !req.user.is_admin ? res.status(403).json({ error: 'Chỉ quản trị xem hồ sơ hợp đồng' }) : next()));
 co.get('/files', wrap(req => FL.list(cid(req), req.query.voucher_id ? { voucher_id: +req.query.voucher_id } : { ref_type: String(req.query.ref_type || ''), ref_id: +req.query.ref_id })));
 co.post('/files', wrap(req => {
   if (req.role === 'xem') throw new Error('Tài khoản chỉ có quyền xem');
@@ -482,10 +493,10 @@ co.post('/files', wrap(req => {
   return out;
 }));
 co.get('/files/:id', (req, res) => {
-  try { const a = FL.get(cid(req), req.params.id); res.set({ 'Content-Type': a.mime || 'application/octet-stream', 'Content-Disposition': `${/^(image|application\/pdf)/.test(a.mime) && !req.query.dl ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.name)}`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" }); res.sendFile(a.abs); }
+  try { const a = FL.get(cid(req), req.params.id); if (a.ref_type === 'contract' && !req.user.is_admin) throw new Error('Không có quyền'); res.set({ 'Content-Type': a.mime || 'application/octet-stream', 'Content-Disposition': `${/^(image|application\/pdf)/.test(a.mime) && !req.query.dl ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(a.name)}`, 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" }); res.sendFile(a.abs); }
   catch (e) { res.status(404).json({ error: e.message }); }
 });
-co.delete('/files/:id', wrap(req => { if (req.role === 'xem') throw new Error('Tài khoản chỉ có quyền xem'); const a = FL.remove(cid(req), req.params.id); req._audited = 1; audit(cid(req), req.user.id, 'Xóa file đính kèm', a.name, req.ip); return { ok: true }; }));
+co.delete('/files/:id', wrap(req => { if (req.role === 'xem') throw new Error('Tài khoản chỉ có quyền xem'); if (FL.get(cid(req), req.params.id).ref_type === 'contract' && !req.user.is_admin) throw new Error('Không có quyền'); const a = FL.remove(cid(req), req.params.id); req._audited = 1; audit(cid(req), req.user.id, 'Xóa file đính kèm', a.name, req.ip); return { ok: true }; }));
 co.get('/vouchers/next/:type', wrap(req => ({ number: P.nextNumber(cid(req), req.params.type) })));
 co.get('/vouchers/:id', wrap(req => {
   const v = db.prepare('SELECT * FROM vouchers WHERE id=? AND company_id=?').get(+req.params.id, cid(req));

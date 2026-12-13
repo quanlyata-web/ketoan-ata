@@ -35,6 +35,7 @@ function shell(active, content) {
     <div class="brand"><img src="/logo.png" alt="ATA"><span>Kế toán ATA<small>Phần mềm kế toán đa chế độ</small></span></div>
     ${L('/congviec', `Công việc, hạn nộp${S.me.tasks?.overdue ? ` <span class="badge red" title="Việc của anh/chị đã quá hạn">${S.me.tasks.overdue}</span>` : ''}${S.me.tasks?.soon ? ` <span class="badge" title="Đến hạn trong 7 ngày">${S.me.tasks.soon}</span>` : ''}`)}
     ${S.me.user.is_admin || S.me.companies.length > 1 ? L('/tonghop', 'Tổng hợp khách hàng') : ''}
+    ${S.me.user.is_admin ? L('/hopdong', `Hợp đồng, phí dịch vụ${S.me.fees?.expiring || S.me.fees?.overdue_bills ? ` <span class="badge red" title="Hợp đồng sắp hết hạn / phí quá hạn">${(S.me.fees.expiring || 0) + (S.me.fees.overdue_bills || 0)}</span>` : ''}`) : ''}
     ${m ? `${L('/', 'Tổng quan')}
     <div class="grp">Chứng từ</div>
     ${L('/hachtoan/BR', 'Hóa đơn BR')}${L('/hachtoan/MV', 'Hóa đơn MV')}${L('/hachtoan/KHAC', 'Nghiệp vụ khác')}${L('/hachtoan/KC', 'Kết chuyển KQKD')}
@@ -661,7 +662,8 @@ function importBox(el, { target, onDone }) {
 
 // ---------------- Đính kèm chứng từ gốc (dùng chung) ----------------
 const fsize = n => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
-async function attachBox(el, ref) {
+async function attachBox(el, ref0) {
+  const { _cid, ...ref } = ref0, C = u => `/c/${_cid || S.cid}${u}`;
   const q = new URLSearchParams(ref).toString(), list = await api('GET', C('/files?' + q));
   el.innerHTML = `<h2 style="margin-top:0">Chứng từ gốc đính kèm (${list.length})</h2>
     ${list.length ? `<table><tr><th>Tên file</th><th>Dung lượng</th><th>Người tải</th><th>Thời gian</th><th></th></tr>${list.map(f => `<tr><td><a href="/api${C('/files/' + f.id)}" target="_blank" rel="noopener">${esc(f.name)}</a></td><td class="n">${fsize(f.size)}</td><td>${esc(f.username || '')}</td><td>${esc(new Date(f.created_at.replace(' ', 'T') + 'Z').toLocaleString('vi-VN'))}</td><td style="white-space:nowrap"><a class="btn" href="/api${C('/files/' + f.id)}?dl=1">Tải về</a>${canWrite() ? ` <button class="danger" data-fdel="${f.id}">Xóa</button>` : ''}</td></tr>`).join('')}</table>` : '<p class="mut">Chưa có file. Đính kèm ảnh chụp, PDF hóa đơn, hợp đồng, biên bản... để tra cứu khi kiểm tra.</p>'}
@@ -669,12 +671,12 @@ async function attachBox(el, ref) {
   const up = async fl => {
     fl = [...fl]; if (!fl.length) return;
     if (fl.reduce((a, f) => a + f.size, 0) > 18e6) return toast('Tổng dung lượng mỗi lần tải tối đa khoảng 18MB', true);
-    try { const files = await Promise.all(fl.map(async f => ({ name: f.name, data: await readFileB64(f) }))); await api('POST', C('/files'), { ...ref, files }); toast(`Đã đính kèm ${fl.length} file`); attachBox(el, ref); }
+    try { const files = await Promise.all(fl.map(async f => ({ name: f.name, data: await readFileB64(f) }))); await api('POST', C('/files'), { ...ref, files }); toast(`Đã đính kèm ${fl.length} file`); attachBox(el, ref0); }
     catch (e) { toast(e.message, true); }
   };
   if ($('#fadd')) $('#fadd').onchange = e => up(e.target.files);
   const dz = $('#fdrop'); if (dz) { dz.ondragover = e => { e.preventDefault(); dz.style.background = '#f0fdfa'; }; dz.ondragleave = () => { dz.style.background = ''; }; dz.ondrop = e => { e.preventDefault(); dz.style.background = ''; up(e.dataTransfer.files); }; }
-  el.querySelectorAll('[data-fdel]').forEach(b => b.onclick = async () => { if (!confirm('Xóa file đính kèm này?')) return; try { await api('DELETE', C('/files/' + b.dataset.fdel)); attachBox(el, ref); } catch (e) { toast(e.message, true); } });
+  el.querySelectorAll('[data-fdel]').forEach(b => b.onclick = async () => { if (!confirm('Xóa file đính kèm này?')) return; try { await api('DELETE', C('/files/' + b.dataset.fdel)); attachBox(el, ref0); } catch (e) { toast(e.message, true); } });
 }
 
 // ---------------- Nhập hóa đơn điện tử ----------------
@@ -1046,6 +1048,67 @@ on(/^\/xuatso$/, async () => {
     } catch (e) { toast(e.message, true); }
     busy(false);
   };
+});
+
+// ---------------- Hợp đồng dịch vụ, phí dịch vụ ATA ----------------
+let HQ = { tab: 'hd', ym: new Date().toISOString().slice(0, 7), bstatus: 'open' };
+on(/^\/hopdong$/, async () => {
+  if (!S.me.user.is_admin) { location.hash = '#/'; return; }
+  const CYC = { M: 'Tháng', Q: 'Quý', Y: 'Năm' };
+  const tabs = `<div class="tabs">${[['hd', 'Hợp đồng'], ['phi', 'Phí phải thu']].map(([k, n]) => `<a href="#" data-tab="${k}" class="${HQ.tab === k ? 'on' : ''}">${n}</a>`).join('')}</div>`;
+  if (HQ.tab === 'hd') {
+    const ks = await api('GET', '/fees/contracts');
+    const exp = ks.filter(k => k.active && (k.expired || k.expiring)), over = ks.filter(k => k.active && k.over_volume);
+    page('/hopdong', `<h1>Hợp đồng dịch vụ, phí dịch vụ</h1>${tabs}
+      ${exp.length ? `<div class="card"><b style="color:var(--err)">Hợp đồng hết hạn hoặc sắp hết hạn trong 30 ngày (${exp.length})</b><ul>${exp.map(k => `<li>${esc(k.company_name)} – HĐ ${esc(k.number || '')}: ${k.expired ? `đã hết hạn ${-k.days_left} ngày` : `còn ${k.days_left} ngày`} (${dvn(k.end_date)})</li>`).join('')}</ul></div>` : ''}
+      ${over.length ? `<div class="card"><b>Khách có khối lượng chứng từ vượt mức trong hợp đồng (${over.length})</b> – cân nhắc điều chỉnh phí:<ul>${over.map(k => `<li>${esc(k.company_name)}: bình quân ${k.avg_vouchers} CT/tháng, hợp đồng ${k.max_vouchers} CT/tháng; phí hiện ${fmt0(k.fee)}/${CYC[k.cycle].toLowerCase()}, gợi ý ${fmt0(k.suggest_fee)}</li>`).join('')}</ul></div>` : ''}
+      <div class="toolbar"><span style="flex:1"></span><button class="pri" id="k_add">+ Thêm hợp đồng</button></div><div class="card" id="k_form" style="display:none"></div>
+      <div class="card" style="overflow-x:auto"><table><tr><th>Khách hàng</th><th>Số HĐ</th><th>Hiệu lực</th><th>Dịch vụ</th><th class="n">Phí</th><th>Kỳ thu</th><th class="n">CT/tháng (HĐ)</th><th class="n">CT/tháng thực tế</th><th class="n">Phí / CT</th><th class="n">Còn nợ phí</th><th>Phụ trách</th><th></th></tr>
+      ${ks.map(k => `<tr${k.active ? '' : ' style="opacity:.55"'}><td>${esc(k.company_name)}<br><small class="mut">${esc(k.tax_code || '')}</small></td><td>${esc(k.number || '')}</td>
+        <td style="white-space:nowrap">${dvn(k.start_date)} – ${k.end_date ? dvn(k.end_date) : 'không thời hạn'}${k.expired ? ' <span class="tag warn">Hết hạn</span>' : k.expiring ? ` <span class="tag warn">còn ${k.days_left} ngày</span>` : ''}${k.active ? '' : ' <span class="tag">Đã thanh lý</span>'}</td>
+        <td>${esc(k.services || '')}</td><td class="n">${fmt(k.fee)}${k.vat_rate ? `<br><small class="mut">+VAT ${k.vat_rate}%</small>` : ''}</td><td>${CYC[k.cycle]}</td><td class="n">${k.max_vouchers ?? ''}</td>
+        <td class="n">${k.avg_vouchers}${k.over_volume ? ' <span class="tag warn">vượt</span>' : ''}<br><small class="mut">cao nhất ${k.max_month_vouchers}</small></td><td class="n">${k.fee_per_voucher ? fmt(k.fee_per_voucher) : ''}</td>
+        <td class="n">${k.owed ? fmt(k.owed) : ''}${k.overdue ? `<br><span class="tag warn">quá hạn ${fmt0(k.overdue)}</span>` : ''}</td><td>${esc(k.staff_name || k.staff_user || '')}</td><td><button data-k="${k.id}">Sửa</button></td></tr>`).join('') || '<tr><td colspan="12" class="c mut">Chưa có hợp đồng. Bấm "Thêm hợp đồng".</td></tr>'}</table>
+      <p class="mut">"CT/tháng thực tế" là số chứng từ bình quân mỗi tháng trong 12 tháng gần nhất (hoặc từ ngày bắt đầu hợp đồng) (không tính bút toán khấu hao, kết chuyển tự động). "Phí / CT" = phí quy ra tháng chia số chứng từ bình quân.</p></div>`);
+    const form = k => {
+      const el = $('#k_form'); el.style.display = '';
+      el.innerHTML = `<h2 style="margin-top:0">${k.id ? 'Sửa hợp đồng' : 'Thêm hợp đồng'}</h2>
+        <div class="row"><div class="w2"><label>Khách hàng (doanh nghiệp)</label><select id="k_c">${opts(S.me.companies, 'id', c => `${c.name}${c.tax_code ? ' – ' + c.tax_code : ''}`, k.company_id, '— Chọn —')}</select></div><div><label>Số hợp đồng</label><input id="k_no" value="${esc(k.number || '')}"></div><div><label>Ngày ký</label><input type="date" id="k_sd" value="${k.sign_date || ''}"></div></div>
+        <div class="row" style="margin-top:8px"><div><label>Bắt đầu</label><input type="date" id="k_st" value="${k.start_date || ''}"></div><div><label>Hết hạn (bỏ trống nếu không thời hạn)</label><input type="date" id="k_en" value="${k.end_date || ''}"></div><div class="w2"><label>Dịch vụ</label><input id="k_sv" value="${esc(k.services || 'Kế toán trọn gói, kê khai thuế')}"></div></div>
+        <div class="row" style="margin-top:8px"><div><label>Phí dịch vụ (chưa VAT)</label><input id="k_fee" value="${k.fee ? fmt0(k.fee) : ''}"></div><div><label>Kỳ thu phí</label><select id="k_cy">${Object.entries(CYC).map(([a, b]) => `<option value="${a}" ${k.cycle === a ? 'selected' : ''}>${b}</option>`).join('')}</select></div><div class="sm"><label>Thuế GTGT %</label><input id="k_vat" value="${k.vat_rate ?? 0}"></div><div class="sm"><label>Hạn thanh toán (ngày)</label><input id="k_pd" value="${k.pay_days ?? 10}"></div><div class="sm"><label>Số CT/tháng theo phí</label><input id="k_mx" value="${k.max_vouchers ?? ''}"></div></div>
+        <div class="row" style="margin-top:8px"><div class="w2"><label>Người liên hệ của khách</label><input id="k_ct" value="${esc(k.contact || '')}"></div><div class="w2"><label>Ghi chú</label><input id="k_nt" value="${esc(k.note || '')}"></div><div class="sm"><label>Còn hiệu lực</label><input type="checkbox" id="k_ac" ${k.active === 0 ? '' : 'checked'}></div></div>
+        <div class="row" style="gap:8px;margin-top:10px"><button class="pri" id="k_sv2">Lưu</button>${k.id ? '<button class="danger" id="k_del">Xóa</button>' : ''}<button id="k_x">Đóng</button></div>${k.id ? '<div id="k_att" style="margin-top:14px"></div>' : ''}`;
+      $('#k_x').onclick = () => { el.style.display = 'none'; };
+      $('#k_sv2').onclick = async () => {
+        const b = { company_id: $('#k_c').value, number: $('#k_no').value, sign_date: $('#k_sd').value, start_date: $('#k_st').value, end_date: $('#k_en').value, services: $('#k_sv').value, fee: num($('#k_fee').value), cycle: $('#k_cy').value, vat_rate: $('#k_vat').value, pay_days: $('#k_pd').value, max_vouchers: $('#k_mx').value, contact: $('#k_ct').value, note: $('#k_nt').value, active: $('#k_ac').checked };
+        try { await api(k.id ? 'PUT' : 'POST', '/fees/contracts' + (k.id ? '/' + k.id : ''), b); toast('Đã lưu hợp đồng'); S.me = await api('GET', '/me'); route(); } catch (e) { toast(e.message, true); }
+      };
+      if ($('#k_del')) $('#k_del').onclick = async () => { if (!confirm('Xóa hợp đồng và các khoản phí của hợp đồng này?')) return; try { await api('DELETE', '/fees/contracts/' + k.id); route(); } catch (e) { toast(e.message, true); } };
+      if (k.id) attachBox($('#k_att'), { ref_type: 'contract', ref_id: k.id, _cid: k.company_id });
+      el.scrollIntoView();
+    };
+    $('#k_add').onclick = () => form({ start_date: new Date().toISOString().slice(0, 10), cycle: 'M', company_id: S.cid });
+    $$('[data-k]').forEach(b => b.onclick = () => form(ks.find(k => k.id === +b.dataset.k)));
+  } else {
+    const bs = await api('GET', '/fees/bills?' + new URLSearchParams(HQ.bstatus === 'open' ? { status: 'open' } : {}));
+    const today = new Date().toISOString().slice(0, 10), owe = x => x.amount + x.vat - x.paid;
+    page('/hopdong', `<h1>Hợp đồng dịch vụ, phí dịch vụ</h1>${tabs}
+      <div class="toolbar"><div><label>Lập phí phải thu cho tháng</label><input type="month" id="b_ym" value="${HQ.ym}"></div><button class="pri" id="b_gen">Lập phí</button>
+      <div><label>Hiển thị</label><select id="b_st"><option value="open" ${HQ.bstatus === 'open' ? 'selected' : ''}>Còn nợ</option><option value="all" ${HQ.bstatus === 'all' ? 'selected' : ''}>Tất cả</option></select></div></div>
+      <p class="mut">"Lập phí" tạo khoản phí của kỳ cho mọi hợp đồng còn hiệu lực (phí quý lập vào tháng đầu quý, phí năm vào tháng 1). Bấm lại không tạo trùng.</p>
+      <div class="card" style="overflow-x:auto"><table><tr><th>Khách hàng</th><th>Kỳ</th><th>Ngày lập</th><th>Hạn TT</th><th class="n">Phí</th><th class="n">VAT</th><th class="n">Đã thu</th><th class="n">Còn nợ</th><th>Số HĐ GTGT</th><th>Ngày thu</th><th></th></tr>
+      ${bs.map(x => `<tr><td>${esc(x.company_name)}</td><td>${esc(x.period)}</td><td class="c">${dvn(x.issue_date)}</td><td class="c">${dvn(x.due_date)}${owe(x) > 0.5 && x.due_date < today ? ' <span class="tag warn">quá hạn</span>' : ''}</td>
+        <td class="n">${fmt(x.amount)}</td><td class="n">${fmt(x.vat)}</td><td class="n">${fmt(x.paid)}</td><td class="n"><b>${fmt(owe(x))}</b></td><td><input data-bi="${x.id}" value="${esc(x.invoice_no || '')}" style="width:90px"></td><td class="c">${dvn(x.paid_date || '')}</td>
+        <td style="white-space:nowrap">${owe(x) > 0.5 ? `<button data-bp="${x.id}">Đã thu đủ</button>` : ''} <button class="danger" data-bd="${x.id}">Xóa</button></td></tr>`).join('') || '<tr><td colspan="11" class="c mut">Không có khoản phí</td></tr>'}
+      ${bs.length ? tr([['Cộng', '', 4], N(bs.reduce((s, x) => s + x.amount, 0)), N(bs.reduce((s, x) => s + x.vat, 0)), N(bs.reduce((s, x) => s + x.paid, 0)), N(bs.reduce((s, x) => s + owe(x), 0)), ['', '', 3]], 'b') : ''}</table></div>`);
+    $('#b_ym').onchange = e => { HQ.ym = e.target.value; };
+    $('#b_st').onchange = e => { HQ.bstatus = e.target.value; route(); };
+    $('#b_gen').onclick = async () => { try { const r = await api('POST', '/fees/generate', { ym: $('#b_ym').value }); toast(`Đã lập ${r.created} khoản phí`); route(); } catch (e) { toast(e.message, true); } };
+    $$('[data-bp]').forEach(b => b.onclick = async () => { const x = bs.find(y => y.id === +b.dataset.bp); try { await api('PUT', '/fees/bills/' + x.id, { paid: x.amount + x.vat }); S.me = await api('GET', '/me'); route(); } catch (e) { toast(e.message, true); } });
+    $$('[data-bi]').forEach(i => i.onchange = async () => { try { await api('PUT', '/fees/bills/' + i.dataset.bi, { invoice_no: i.value }); toast('Đã lưu số hóa đơn'); } catch (e) { toast(e.message, true); } });
+    $$('[data-bd]').forEach(b => b.onclick = async () => { if (!confirm('Xóa khoản phí này?')) return; try { await api('DELETE', '/fees/bills/' + b.dataset.bd); route(); } catch (e) { toast(e.message, true); } });
+  }
+  $$('[data-tab]').forEach(a => a.onclick = e => { e.preventDefault(); HQ.tab = a.dataset.tab; route(); });
 });
 
 // ---------------- Rà soát sai sót ----------------
