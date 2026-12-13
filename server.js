@@ -504,6 +504,19 @@ co.get('/import/template', (req, res) => {
   res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="MauNhapLieu_KetoanATA.xlsx"` });
   res.send(IM.template(req.company));
 });
+// ---------- Nhập hóa đơn điện tử (XML, zip, Excel danh sách từ cổng TCT) ----------
+const EI = require('./src/einvoice');
+co.post('/import/einvoice', (req, res) => {
+  try {
+    const b = req.body || {}, files = Array.isArray(b.files) ? b.files : [];
+    if (!files.length) throw new Error('Chưa chọn file');
+    if (!b.apply) return res.json(EI.analyze(req.company, files, b.dir || null));
+    if (req.role === 'xem') throw new Error('Tài khoản chỉ có quyền xem');
+    const r = EI.apply(req.company, req.user.id, files, { selected: b.selected || [], maps: b.maps || {}, forceDir: b.dir || null, payment: b.payment || {} });
+    req._audited = 1; audit(cid(req), req.user.id, 'Nhập hóa đơn điện tử', `${r.created} hóa đơn từ ${files.map(f => f.name).join(', ')}`.slice(0, 300), req.ip);
+    res.json(r);
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
 co.post('/import/catalog', (req, res) => {
   try {
     const apply = !!req.body.apply;

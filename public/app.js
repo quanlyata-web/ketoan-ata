@@ -175,7 +175,7 @@ async function voucherList(type, active, head) {
   const list = await api('GET', C(`/vouchers?type=${type}&from=${Q.from}&to=${Q.to}&q=${encodeURIComponent(q)}`));
   page(active, `${head}
     <div class="toolbar">${periodPicker()}<div><label>Tìm kiếm</label><input id="vq" value="${esc(q)}" placeholder="Số CT, đối tượng, diễn giải"></div><button id="ref">Lọc</button>
-    <span style="flex:1"></span>${canWrite() ? `<a class="btn pri" href="#/voucher/new/${type}">+ Thêm mới</a>` : ''}</div>
+    <span style="flex:1"></span>${canWrite() && ['BAN', 'MUA'].includes(type) ? `<a class="btn" href="#/nhaphd/${type}">Nhập hóa đơn điện tử</a>` : ''}${canWrite() ? `<a class="btn pri" href="#/voucher/new/${type}">+ Thêm mới</a>` : ''}</div>
     <div class="card"><table><tr><th>Ngày</th><th>Số CT</th>${['BAN', 'MUA'].includes(type) ? '<th>Số HĐ</th>' : ''}<th>Đối tượng</th><th>Diễn giải</th><th>Số tiền</th>${['BAN', 'MUA'].includes(type) ? '<th>Thuế GTGT</th>' : ''}<th>Người lập</th></tr>
     ${list.map(v => `<tr class="click" data-id="${v.id}"><td class="c">${dvn(v.date)}</td><td>${esc(v.number)}</td>${['BAN', 'MUA'].includes(type) ? `<td>${esc(v.invoice_no || (v.has_invoice ? '' : 'Bảng kê'))}</td>` : ''}<td>${esc(v.partner_name || '')}</td><td>${esc(v.description)}</td><td class="n">${fmt(v.total)}</td>${['BAN', 'MUA'].includes(type) ? `<td class="n">${fmt(v.vat_total)}</td>` : ''}<td>${esc(v.created_by_name || '')}</td></tr>`).join('') || '<tr><td colspan="8" class="c mut">Chưa có chứng từ trong kỳ</td></tr>'}
     <tr class="b"><td colspan="${['BAN', 'MUA'].includes(type) ? 5 : 4}">Tổng cộng (${list.length} chứng từ)</td><td class="n">${fmt(list.reduce((s, v) => s + v.total, 0))}</td>${['BAN', 'MUA'].includes(type) ? `<td class="n">${fmt(list.reduce((s, v) => s + v.vat_total, 0))}</td>` : ''}<td></td></tr></table></div>`);
@@ -609,6 +609,69 @@ function importBox(el, { target, onDone }) {
     } catch (e2) { $('#im_r').innerHTML = `<p class="tag warn">${esc(e2.message)}</p>${errTable(e2.errors)}`; }
   };
 }
+
+// ---------------- Nhập hóa đơn điện tử ----------------
+on(/^\/nhaphd\/(BAN|MUA)$/, async (T) => {
+  if (needCompany()) return;
+  const m = S.meta, tt58 = isTT58(), showBL = m.company.regime === 'TT58' && m.company.vat_method === 'TT';
+  const tab = T === 'BAN' ? 'BR' : 'MV';
+  page('/hachtoan/' + tab, `${htTabs(tab)}<h2>Nhập hóa đơn điện tử ${T === 'BAN' ? 'bán ra' : 'mua vào'}</h2>
+    <div class="card"><p class="mut" style="margin-top:0">Chọn một hoặc nhiều file: <b>XML hóa đơn</b> (hoặc file <b>.zip</b> chứa nhiều XML) tải từ hoadondientu.gdt.gov.vn hay email người bán, hoặc <b>Excel danh sách hóa đơn</b> xuất từ cổng (chỉ có số tổng, không có chi tiết hàng hóa: nên dùng XML khi cần theo dõi kho). Phần mềm tự nhận hóa đơn bán ra hay mua vào theo MST của DN (${esc(m.company.tax_code || 'chưa khai MST')}), báo hóa đơn trùng, bị hủy, bị thay thế; tự thêm khách hàng, NCC, hàng hóa mới; ghi nhớ cách hạch toán từng mặt hàng cho lần sau.</p>
+    <div class="row"><div class="w2"><label>File hóa đơn</label><input type="file" id="hf" multiple accept=".xml,.zip,.xlsx"></div>
+    <div><label>Thanh toán</label><select id="hpay"><option value="">Ghi nợ (chưa thanh toán)</option>${opts(m.cash, 'id', 'name', '')}</select></div></div></div>
+    <div id="hres"></div>`);
+  let files = [], A = null;
+  const draw = () => {
+    const pre = (x, f) => (x.sug && x.sug[f] != null) ? x.sug[f] : '';
+    const stockItems = m.items.filter(i => i.kind !== 'DV');
+    const modeOpts = g => (g.dir === 'BAN' ? [['item', 'Mã hàng đã có'], ['new', 'Tạo mã hàng mới'], ['none', 'Không gắn mã hàng']] : [['stock', 'Nhập kho (hàng hóa, vật tư)'], ['expense', 'Chi phí'], ['asset', 'TSCĐ, CCDC, CP trả trước']]).map(([k, n]) => `<option value="${k}" ${g.sug.mode === k ? 'selected' : ''}>${n}</option>`).join('');
+    const detail = g => {
+      const sg = g.sug, k = esc(g.key);
+      if (g.dir === 'BAN') return (sg.mode === 'item' ? `<select data-g="${k}" data-f="item_id">${opts(m.items, 'id', i => `${i.code} – ${i.name}`, sg.item_id, '— Chọn —')}</select>` : sg.mode === 'new' ? `<select data-g="${k}" data-f="kind">${[['HH', 'Hàng hóa'], ['TP', 'Thành phẩm'], ['DV', 'Dịch vụ']].map(([a, b]) => `<option value="${a}" ${sg.kind === a ? 'selected' : ''}>${b}</option>`).join('')}</select>` : '')
+        + (showBL ? `<select data-g="${k}" data-f="bl_id" title="Ngành nghề (tỷ lệ % thuế)">${opts(m.lines, 'id', l => `${l.name} (${l.vat_pct}%)`, sg.bl_id, '— Ngành nghề —')}</select>` : '');
+      if (sg.mode === 'stock') return `<select data-g="${k}" data-f="item_id">${opts(stockItems, 'id', i => `${i.code} – ${i.name}`, sg.item_id, '— Tạo mã hàng mới —')}</select>${sg.item_id ? '' : `<select data-g="${k}" data-f="kind">${[['HH', 'Hàng hóa'], ['VL', 'Nguyên vật liệu'], ['DC', 'Công cụ dụng cụ'], ['TP', 'Thành phẩm']].map(([a, b]) => `<option value="${a}" ${sg.kind === a ? 'selected' : ''}>${b}</option>`).join('')}</select>`}`;
+      if (sg.mode === 'asset') return `<input data-g="${k}" data-f="account" list="dlacc" value="${esc(sg.account || '2111')}" style="width:80px" title="2111 TSCĐ hữu hình, 242 CCDC / chi phí trả trước"><input data-g="${k}" data-f="months" value="${esc(sg.months || '')}" placeholder="số tháng" style="width:80px">`;
+      return `${tt58 ? '' : `<input data-g="${k}" data-f="account" list="dlacc" value="${esc(sg.account || m.map.admin_exp)}" style="width:80px">`}<select data-g="${k}" data-f="cp_group" title="Nhóm chi phí S2b">${opts(Object.entries(m.cp_groups).map(([a, b]) => ({ a, b: a + ') ' + b })), 'a', 'b', sg.cp_group, '— Nhóm CP —')}</select>`;
+    };
+    const ST = { new: '<span class="tag req">Mới</span>', dup: '<span class="tag">Đã có</span>', skip: '<span class="tag warn">Bỏ qua</span>', error: '<span class="tag warn">Lỗi</span>' };
+    const nNew = A.invoices.filter(i => i.status === 'new').length;
+    $('#hres').innerHTML = `<datalist id="dlacc">${leafAccounts().map(a => `<option value="${a.code}">${esc(a.name)}</option>`).join('')}</datalist>
+      ${A.bad.length ? `<div class="card"><b style="color:var(--err)">File không đọc được</b><ul>${A.bad.map(b => `<li>${esc(b.file)}: ${esc(b.msg)}</li>`).join('')}</ul></div>` : ''}
+      ${A.groups.length ? `<div class="card"><h2 style="margin-top:0">1. Cách hạch toán từng mặt hàng (${A.groups.length})</h2><p class="mut">Dòng có nhãn "đã nhớ" lấy theo lần nhập trước. Lựa chọn hôm nay được ghi nhớ cho lần sau.</p>
+      <table class="lines"><tr>${T === 'MUA' ? '<th>Nhà cung cấp</th>' : ''}<th>Tên hàng hóa, dịch vụ trên hóa đơn</th><th>ĐVT</th><th class="n">Số dòng</th><th class="n">Giá trị</th><th>Hạch toán</th><th>Chi tiết</th></tr>
+      ${A.groups.map(g => `<tr>${T === 'MUA' ? `<td style="padding:6px 8px">${esc(g.partner)}<br><small class="mut">${esc(g.tax)}</small></td>` : ''}<td style="padding:6px 8px">${esc(g.name)}${g.sug.learned ? ' <span class="tag">đã nhớ</span>' : ''}</td><td style="padding:6px 8px">${esc(g.unit || '')}</td><td class="n">${g.count}</td><td class="n">${fmt(g.amount)}</td><td><select data-g="${esc(g.key)}" data-f="mode">${modeOpts(g)}</select></td><td style="white-space:nowrap">${detail(g)}</td></tr>`).join('')}</table></div>` : ''}
+      <div class="card"><h2 style="margin-top:0">${A.groups.length ? '2. ' : ''}Hóa đơn trong file (${A.invoices.length}, mới ${nNew})</h2>
+      <table><tr><th><input type="checkbox" id="hall" checked></th><th>Ngày</th><th>Ký hiệu</th><th>Số HĐ</th><th>${T === 'BAN' ? 'Người mua' : 'Người bán'}</th><th class="n">Tiền hàng</th><th class="n">Thuế GTGT</th><th>Tình trạng</th></tr>
+      ${A.invoices.map(o => `<tr><td>${o.status === 'new' ? `<input type="checkbox" data-sel="${o.i}" checked>` : ''}</td><td class="c">${dvn(o.date)}</td><td>${esc(o.series)}</td><td>${esc(o.number)}</td><td>${esc(o.partner?.name || '')}<br><small class="mut">${esc(o.partner?.tax || '')}</small></td><td class="n">${fmt(o.total)}</td><td class="n">${fmt(o.vat)}</td><td>${ST[o.status]}${o.dir && o.dir !== T ? ` <span class="tag">${o.dir === 'BAN' ? 'Bán ra' : 'Mua vào'}</span>` : ''}${o.msg ? `<br><small class="mut">${esc(o.msg)}</small>` : ''}</td></tr>`).join('')}</table>
+      ${nNew ? `<button class="pri" id="hok" style="margin-top:12px">Ghi chứng từ cho các hóa đơn đã chọn</button>` : ''}</div>`;
+    $$('[data-g]').forEach(el => el.onchange = () => {
+      const g = A.groups.find(x => x.key === el.dataset.g), f = el.dataset.f;
+      g.sug = { ...g.sug, [f]: ['item_id', 'bl_id', 'months'].includes(f) ? (+el.value || null) : el.value, learned: false };
+      if (f === 'mode') { g.sug.item_id = g.sug.mode === 'item' ? g.sug.item_id : null; if (g.sug.mode === 'asset') g.sug.account = '2111'; if (g.sug.mode === 'expense') { g.sug.account = m.map.admin_exp; g.sug.cp_group = g.sug.cp_group || 'd'; } }
+      draw();
+    });
+    if ($('#hall')) $('#hall').onchange = e => $$('[data-sel]').forEach(x => x.checked = e.target.checked);
+    if ($('#hok')) $('#hok').onclick = async () => {
+      const selected = $$('[data-sel]').filter(x => x.checked).map(x => +x.dataset.sel);
+      if (!selected.length) return toast('Chưa chọn hóa đơn nào', true);
+      const bad = A.groups.find(g => g.dir === 'BAN' && g.sug.mode === 'item' && !g.sug.item_id);
+      if (bad) return toast('Chọn mã hàng cho: ' + bad.name, true);
+      $('#hok').disabled = true;
+      try {
+        const maps = Object.fromEntries(A.groups.map(g => [g.key, g.sug]));
+        const r = await api('POST', C('/import/einvoice'), { files, apply: true, selected, maps, dir: T, payment: $('#hpay').value ? { all: $('#hpay').value } : {} });
+        toast(`Đã ghi ${r.created} chứng từ`); await loadMeta(); location.hash = '#/hachtoan/' + tab;
+      } catch (e) { toast(e.message, true); $('#hok').disabled = false; }
+    };
+  };
+  $('#hf').onchange = async e => {
+    const fl = [...e.target.files]; if (!fl.length) return;
+    const total = fl.reduce((a, f) => a + f.size, 0); if (total > 18e6) return toast('Tổng dung lượng file quá lớn (tối đa khoảng 18MB mỗi lần)', true);
+    $('#hres').innerHTML = '<div class="card mut">Đang đọc file...</div>';
+    try { files = await Promise.all(fl.map(async f => ({ name: f.name, data: await readFileB64(f) }))); A = await api('POST', C('/import/einvoice'), { files, dir: T }); draw(); }
+    catch (e2) { $('#hres').innerHTML = `<div class="card"><span class="tag warn">${esc(e2.message)}</span></div>`; }
+  };
+});
 
 // ---------------- Công việc, hạn nộp hồ sơ ----------------
 let TQ = { assignee: null, status: 'open', company_id: '', range: '45' };
