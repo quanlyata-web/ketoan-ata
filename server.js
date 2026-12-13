@@ -636,6 +636,20 @@ co.get('/print-docs', wrap(req => require('./src/printdocs').docs(req.company, {
 const CIT = require('./src/cit');
 co.get('/cit', wrap(req => CIT.build(req.company, +req.query.year)));
 co.put('/cit/:year', wrap(req => { const y = +req.params.year; if (!(y >= 2000 && y <= 2100)) throw new Error('Năm không hợp lệ'); CIT.save(cid(req), y, req.body || {}, req.user.id); audit(cid(req), req.user.id, 'Lưu số liệu quyết toán TNDN', String(y), req.ip); return CIT.build(req.company, y); }));
+// Tiền lương, bảo hiểm, thuế TNCN
+const PR = require('./src/payroll');
+const noHC = req => { if (req.company.regime === 'TT24') throw new Error('Đơn vị HCSN (TT24) chưa hỗ trợ bảng lương trong phần mềm'); };
+co.get('/payroll/employees', wrap(req => PR.listEmp(cid(req))));
+co.post('/payroll/employees', wrap(req => { noHC(req); const id = PR.saveEmp(req.company, req.body || {}); audit(cid(req), req.user.id, 'Thêm nhân viên', req.body?.name, req.ip); return { id }; }));
+co.put('/payroll/employees/:id', wrap(req => ({ id: PR.saveEmp(req.company, req.body || {}, +req.params.id) })));
+co.delete('/payroll/employees/:id', wrap(req => PR.removeEmp(cid(req), +req.params.id)));
+co.get('/payroll/cfg', wrap(req => ({ cfg: PR.cfg(cid(req)), defaults: PR.DEFAULT_CFG })));
+co.put('/payroll/cfg', managerOnly, wrap(req => { audit(cid(req), req.user.id, 'Sửa tham số tính lương', '', req.ip); return PR.saveCfg(cid(req), req.body || {}); }));
+co.get('/payroll/pit', wrap(req => PR.pitReport(req.company, String(req.query.from || ''), String(req.query.to || ''))));
+co.get('/payroll/:period', wrap(req => { noHC(req); return PR.preview(req.company, req.params.period, null); }));
+co.post('/payroll/:period/preview', wrap(req => PR.preview(req.company, req.params.period, req.body?.inputs || null)));
+co.post('/payroll/:period', wrap(req => { noHC(req); const r = PR.post(req.company, req.user.id, req.params.period, req.body?.inputs || null); audit(cid(req), req.user.id, 'Lập bảng lương, hạch toán', req.params.period, req.ip); return r; }));
+co.delete('/payroll/:period', wrap(req => { const r = PR.removePayroll(req.company, req.params.period); audit(cid(req), req.user.id, 'Xóa bảng lương', req.params.period, req.ip); return r; }));
 co.get('/dashboard', wrap(req => R.dashboard(cid(req), req.query.from, req.query.to)));
 co.get('/audit', managerOnly, wrap(req => db.prepare('SELECT a.*, u.username FROM audit_log a LEFT JOIN users u ON u.id=a.user_id WHERE company_id=? ORDER BY a.id DESC LIMIT 300').all(cid(req))));
 
