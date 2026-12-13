@@ -572,6 +572,14 @@ function renderReport(key, d, prev) {
   if (key === 'S4d') {
     return `<table><tr><th>Số hiệu</th><th>Ngày</th><th>Diễn giải</th><th>Tăng trong kỳ</th><th>Giảm trong kỳ</th><th>Số dư</th></tr>${d.groups.map(g => tr([[`<b>${esc(g.name)}</b>`, '', 6]]) + tr([['Số dư đầu kỳ', '', 5], N(g.open)], 'sub') + g.rows.map(x => tr([esc(x.so), [dvn(x.ngay), 'c'], esc(x.dien_giai), N(x.tang), N(x.giam), N(x.so_du)])).join('') + tr([['Số dư cuối kỳ', '', 5], N(g.close)], 'b')).join('')}</table>`;
   }
+  if (key === 'B09') {
+    const tb = t => t && t.rows.length ? `<table><tr>${t.head.map((h, i) => `<th${i ? ' class="n"' : ''}>${esc(h)}</th>`).join('')}</tr>${t.rows.map(r => tr(r.map((x, i) => i ? N(x) : esc(x)))).join('')}${t.total ? tr(t.total.map((x, i) => i ? N(x) : esc(x)), 'b') : ''}</table>` : (t ? '<p class="mut">Không có số dư, phát sinh.</p>' : '');
+    return d.sections.map(x => `<h3 style="margin:14px 0 6px">${esc(x.title)}</h3>${(x.text || []).map(t => `<p style="margin:4px 0">${esc(t)}</p>`).join('')}${tb(x.table)}${x.table2 ? '<p style="margin:6px 0 2px"><i>Hao mòn lũy kế</i></p>' + tb(x.table2) : ''}`).join('') + '<p class="mut">Các dòng "........" cần kế toán bổ sung trước khi in, ký. Có thể Xuất Excel để chỉnh sửa.</p>';
+  }
+  if (key.startsWith('B03')) {
+    return `${d.balanced === false ? `<p class="tag warn">Tiền cuối kỳ theo báo cáo lệch số dư TK tiền ${fmt0(d.diff)}</p>` : ''}<p class="mut">${esc(d.method)}. Phân loại theo TK đối ứng của bút toán thu, chi tiền; chuyển tiền giữa quỹ và ngân hàng không tính.</p><table><tr><th>STT</th><th>Chỉ tiêu</th><th>Mã số</th><th>Kỳ này</th></tr>
+      ${d.lines.map(l => tr([[esc(l.stt), 'c'], esc(l.name), [l.code, 'c'], l.value === null ? '' : [fmt0(l.value), 'n']], /^[IV]+$/.test(l.stt) || ['20', '30', '40', '50', '70'].includes(l.code) ? 'b' : '')).join('')}</table>`;
+  }
   if (key.startsWith('B0') || key === 'BCQT') {
     const pv = prev ? Object.fromEntries(prev.lines.map(l => [l.code, l.value])) : null;
     const isB01 = key.startsWith('B01');

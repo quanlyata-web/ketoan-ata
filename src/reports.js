@@ -814,6 +814,8 @@ function bookList0(company) {
     { key: 'CDTK', name: 'Bảng cân đối tài khoản', required: true },
     { key: 'B01_DN', name: company.regime === 'TT99' ? 'B01-DN Báo cáo tình hình tài chính' : 'B01-DN Bảng cân đối kế toán', required: true },
     { key: 'B02_DN', name: 'B02-DN Báo cáo kết quả hoạt động kinh doanh', required: true },
+    { key: 'B03_DN', name: 'B03-DN Báo cáo lưu chuyển tiền tệ (phương pháp trực tiếp)', required: true },
+    { key: 'B09', name: 'B09-DN Bản thuyết minh báo cáo tài chính', required: true },
   ];
   return [
     { key: 'NKC', name: 'S03a-DNN Sổ Nhật ký chung', required: true }, { key: 'SOCAI', name: 'S03b-DNN Sổ Cái', required: true },
@@ -822,6 +824,8 @@ function bookList0(company) {
     { key: 'THCP', name: 'Sổ chi phí theo đối tượng tập hợp chi phí', required: false },
     { key: 'CDTK', name: 'F01-DNN Bảng cân đối tài khoản', required: true }, { key: 'B01_DNN', name: 'B01a-DNN Báo cáo tình hình tài chính', required: true },
     { key: 'B02_DNN', name: 'B02-DNN Báo cáo kết quả hoạt động kinh doanh', required: true },
+    { key: 'B03_DNN', name: 'B03-DNN Báo cáo lưu chuyển tiền tệ (phương pháp trực tiếp, khuyến khích lập)', required: false },
+    { key: 'B09', name: 'B09-DNN Bản thuyết minh báo cáo tài chính', required: true },
   ];
 }
 
@@ -841,6 +845,8 @@ function run(companyId, key, q) {
     THCN: () => tongHopCongNo(c, from, to, q.acc), TUOINO_R: () => require('./aging').report(c, 'R', to), TUOINO_P: () => require('./aging').report(c, 'P', to), THTK: () => tongHopTonKho(c, from, to, q.wh_id), LLTHCP: () => laiLoTHCP(c, from, to),
     B01_BCTC: () => B01_BCTC(c, to), B02_BCTC: () => B02_BCTC(c, from, to), BCQT: () => BCQT(c, from, to),
     B01_DN: () => B01_DN(c, to, c.company.regime), B02_DN: () => B02_DN(c, from, to, c.company.regime),
+    B03_DN: () => require('./fsnotes').B03(c, from, to), B03_DNN: () => require('./fsnotes').B03(c, from, to),
+    B09: () => require('./fsnotes').B09(c, from, to, ['TT99', 'TT200'].includes(c.company.regime) ? B02_DN(c, from, to, c.company.regime) : B02_DNN(c, from, to)),
   };
   if (!map[key]) throw new Error('Không có mẫu sổ này');
   return { key, from, to, company: c.company, data: map[key]() };
