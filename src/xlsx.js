@@ -6,8 +6,13 @@ const zlib = require('zlib');
 function unzip(buf) {
   let eocd = -1;
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
-  if (eocd < 0) throw new Error('File không phải Excel .xlsx (hoặc bị hỏng). Nếu là file .xls cũ: mở bằng Excel, chọn Lưu thành (Save As) định dạng .xlsx rồi tải lại.');
-  const n = buf.readUInt16LE(eocd + 10); let p = buf.readUInt32LE(eocd + 16);
+  if (eocd < 0) throw new Error('File không phải Excel .xlsx / file nén .zip (hoặc bị hỏng). Nếu là file .xls cũ: mở bằng Excel, chọn Lưu thành (Save As) định dạng .xlsx rồi tải lại.');
+  let n = buf.readUInt16LE(eocd + 10), p = buf.readUInt32LE(eocd + 16);
+  // ZIP64 (file nén lớn hoặc tạo bởi một số công cụ): đọc số mục và vị trí thư mục trung tâm từ bản ghi ZIP64
+  if ((n === 0xffff || p === 0xffffffff) && eocd >= 20 && buf.readUInt32LE(eocd - 20) === 0x07064b50) {
+    const z = Number(buf.readBigUInt64LE(eocd - 12));
+    if (buf.readUInt32LE(z) === 0x06064b50) { n = Number(buf.readBigUInt64LE(z + 32)); p = Number(buf.readBigUInt64LE(z + 48)); }
+  }
   const files = {};
   for (let k = 0; k < n; k++) {
     if (buf.readUInt32LE(p) !== 0x02014b50) break;
@@ -15,7 +20,13 @@ function unzip(buf) {
     const name = buf.slice(p + 46, p + 46 + nlen).toString('utf8');
     const lnlen = buf.readUInt16LE(off + 26), lxlen = buf.readUInt16LE(off + 28);
     const data = buf.slice(off + 30 + lnlen + lxlen, off + 30 + lnlen + lxlen + csize);
-    files[name] = () => method === 0 ? data : zlib.inflateRawSync(data);
+    const flag = buf.readUInt16LE(p + 8);
+    files[name] = () => {
+      if (flag & 1) throw new Error('file nén có đặt mật khẩu, cần giải nén bằng tay');
+      if (method === 0) return data;
+      if (method === 8) return zlib.inflateRawSync(data);
+      throw new Error('kiểu nén không hỗ trợ (mã ' + method + '), anh/chị giải nén bằng tay rồi chọn file .xml');
+    };
     p += 46 + nlen + xlen + clen;
   }
   return files;
