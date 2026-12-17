@@ -697,6 +697,7 @@ on(/^\/nhaphd\/(BAN|MUA)$/, async (T) => {
     <div class="card"><p class="mut" style="margin-top:0">Chọn một hoặc nhiều file: <b>XML hóa đơn</b> (hoặc file <b>.zip</b> chứa nhiều XML) tải từ hoadondientu.gdt.gov.vn hay email người bán, hoặc <b>Excel danh sách hóa đơn</b> xuất từ cổng (chỉ có số tổng, không có chi tiết hàng hóa: nên dùng XML khi cần theo dõi kho). Phần mềm tự nhận hóa đơn bán ra hay mua vào theo MST của DN (${esc(m.company.tax_code || 'chưa khai MST')}), báo hóa đơn trùng, bị hủy, bị thay thế; tự thêm khách hàng, NCC, hàng hóa mới; ghi nhớ cách hạch toán từng mặt hàng cho lần sau.</p>
     <div class="row"><div class="w2"><label>File hóa đơn</label><input type="file" id="hf" multiple accept=".xml,.zip,.xlsx"></div>
     <div><label>Thanh toán</label><select id="hpay"><option value="">Ghi nợ (chưa thanh toán)</option>${opts(m.cash, 'id', 'name', '')}</select></div></div></div>
+    <div class="card" id="gdt"></div>
     <div id="hres"></div>`);
   let files = [], A = null;
   const draw = () => {
@@ -749,7 +750,46 @@ on(/^\/nhaphd\/(BAN|MUA)$/, async (T) => {
     try { files = await Promise.all(fl.map(async f => ({ name: f.name, data: await readFileB64(f) }))); A = await api('POST', C('/import/einvoice'), { files, dir: T }); draw(); }
     catch (e2) { $('#hres').innerHTML = `<div class="card"><span class="tag warn">${esc(e2.message)}</span></div>`; }
   };
+  // Lấy trực tiếp từ cổng hoadondientu.gdt.gov.vn
+  const G = { cap: null, from: GQ.from, to: GQ.to, msg: '' };
+  const gdraw = async () => {
+    let acc = null; try { acc = await api('GET', C('/gdt/account')); } catch { }
+    const lr = acc?.last_result;
+    $('#gdt').innerHTML = `<h3 style="margin:0 0 6px">Lấy trực tiếp từ cổng hóa đơn điện tử (hoadondientu.gdt.gov.vn)</h3>
+      ${acc?.has_password ? `<p class="mut" style="margin:0 0 6px">Tài khoản: <b>${esc(acc.username)}</b>${acc.last_sync ? ` · Lần lấy gần nhất: ${esc(new Date(acc.last_sync.replace(' ', 'T') + 'Z').toLocaleString('vi-VN'))}${lr ? ` (${lr.dir === 'BAN' ? 'bán ra' : 'mua vào'} ${dvn(lr.from)}–${dvn(lr.to)}: ${lr.found} HĐ, ${lr.new} mới)` : ''}` : ''} · <a href="#" id="g_edit">Đổi tài khoản</a></p>
+        <div class="row" style="align-items:flex-end"><div><label>Từ ngày</label><input type="date" id="g_f" value="${G.from}"></div><div><label>Đến ngày</label><input type="date" id="g_t" value="${G.to}"></div>
+        ${G.cap ? `<div><label>Mã xác nhận</label><div style="display:flex;gap:6px;align-items:center"><img src="data:image/svg+xml;base64,${btoa(unescape(encodeURIComponent(G.cap.svg)))}" alt="Mã xác nhận" style="height:44px;background:#fff;border:1px solid #ddd;border-radius:6px"><input id="g_c" style="width:110px" autocomplete="off"><a href="#" id="g_new" title="Lấy mã khác">↻</a></div></div>` : ''}
+        <div><button class="pri" id="g_go">${G.cap ? 'Đăng nhập và lấy hóa đơn' : 'Lấy hóa đơn ' + (T === 'BAN' ? 'bán ra' : 'mua vào')}</button></div></div>
+        ${G.msg ? `<p style="margin:6px 0 0">${G.msg}</p>` : ''}
+        <p class="mut" style="margin:6px 0 0">Mỗi lần đăng nhập cổng thuế, anh/chị gõ mã xác nhận hiển thị trên ảnh (phần mềm không tự giải mã xác nhận). Phiên đăng nhập được dùng lại khoảng 25 phút. Phần mềm chỉ tải hóa đơn chưa có trên sổ; hóa đơn tải về hiện ở bảng bên dưới để chọn cách hạch toán như khi nhập file XML.</p>`
+      : `<p class="mut" style="margin:0 0 6px">Khai báo tài khoản tra cứu hóa đơn của DN trên cổng (tên đăng nhập thường là MST). Mật khẩu được mã hóa khi lưu, không hiển thị lại.</p>`}
+      <div id="g_acc" class="row" style="margin-top:6px;${acc?.has_password ? 'display:none' : ''}"><div><label>Tên đăng nhập</label><input id="g_u" value="${esc(acc?.username || S.meta.company.tax_code || '')}"></div><div><label>Mật khẩu</label><input type="password" id="g_p" autocomplete="new-password" placeholder="${acc?.has_password ? 'Để trống nếu không đổi' : ''}"></div>
+        <div style="align-self:flex-end"><button id="g_sv">Lưu tài khoản</button>${acc ? ' <button class="danger" id="g_rm">Xóa</button>' : ''}</div></div>`;
+    if ($('#g_edit')) $('#g_edit').onclick = e => { e.preventDefault(); $('#g_acc').style.display = ''; };
+    $('#g_sv').onclick = async () => { try { await api('PUT', C('/gdt/account'), { username: $('#g_u').value, password: $('#g_p').value }); toast('Đã lưu tài khoản cổng thuế'); G.cap = null; gdraw(); } catch (x) { toast(x.message, true); } };
+    if ($('#g_rm')) $('#g_rm').onclick = async () => { if (!confirm('Xóa tài khoản cổng thuế đã lưu của DN này?')) return; await api('DELETE', C('/gdt/account')); G.cap = null; gdraw(); };
+    if ($('#g_f')) { $('#g_f').onchange = e => { G.from = GQ.from = e.target.value; }; $('#g_t').onchange = e => { G.to = GQ.to = e.target.value; }; }
+    if ($('#g_new')) $('#g_new').onclick = e => { e.preventDefault(); G.cap = null; go(); };
+    if ($('#g_c')) { $('#g_c').focus(); $('#g_c').onkeydown = e => { if (e.key === 'Enter') go(); }; }
+    if ($('#g_go')) $('#g_go').onclick = go;
+  };
+  const go = async () => {
+    const body = { dir: T, from: G.from, to: G.to };
+    if (G.cap && $('#g_c')?.value.trim()) Object.assign(body, { ckey: G.cap.ckey, cvalue: $('#g_c').value.trim() });
+    $('#g_go') && ($('#g_go').disabled = true); G.msg = '<span class="mut">Đang kết nối cổng thuế, tải danh sách và file hóa đơn... (có thể mất vài phút nếu nhiều hóa đơn)</span>'; if ($('#g_go')) $('#g_go').insertAdjacentHTML('afterend', ' <span class="mut">Đang xử lý...</span>');
+    try {
+      const r = await api('POST', C('/gdt/fetch'), body);
+      if (r.need_captcha) { G.cap = r; G.msg = r.msg ? `<span class="tag warn">${esc(r.msg)}</span>` : ''; return gdraw(); }
+      G.cap = null;
+      G.msg = `Cổng thuế có <b>${r.found}</b> hóa đơn ${T === 'BAN' ? 'bán ra' : 'mua vào'} từ ${dvn(r.from)} đến ${dvn(r.to)}: <b>${r.files.length}</b> hóa đơn mới, ${r.existing.length} đã có trên sổ${r.skipped.length ? `, ${r.skipped.length} bỏ qua (đã hủy)` : ''}.`;
+      await gdraw();
+      if (r.files.length) { files = r.files; $('#hres').innerHTML = '<div class="card mut">Đang đọc hóa đơn...</div>'; A = await api('POST', C('/import/einvoice'), { files, dir: T }); draw(); }
+      else $('#hres').innerHTML = '';
+    } catch (x) { G.msg = `<span class="tag warn">${esc(x.message)}</span>`; gdraw(); }
+  };
+  if (canWrite()) gdraw(); else $('#gdt').remove();
 });
+const GQ = (() => { const f = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; const d = new Date(); d.setDate(0); const to = f(d); d.setDate(1); return { from: f(d), to }; })();
 
 // ---------------- Nhập sao kê ngân hàng ----------------
 on(/^\/saoke$/, async () => {
