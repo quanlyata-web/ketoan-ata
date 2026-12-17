@@ -47,7 +47,7 @@ function shell(active, content) {
     <div class="grp">Tài sản</div>${L('/cat/assets', 'TSCĐ, CCDC, CP trả trước')}${L('/khauhao', 'Khấu hao, phân bổ')}
     <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}${L('/inphieu', 'In phiếu thu, chi, nhập, xuất')}${L('/xuatso', 'Xuất hàng loạt sổ, BCTC')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tokhai', 'Tờ khai thuế GTGT')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tndn', 'Thuế TNDN tạm tính, quyết toán')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
-    ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Mật khẩu, bảo mật 2 lớp')}
+    ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${!S.me.user.is_admin && S.me.user.can_create_company ? L('/taodn', 'Thêm doanh nghiệp mới') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Mật khẩu, bảo mật 2 lớp')}
   </nav><div class="side-mask" id="sidemask"></div><div><div class="top">
     <button id="menubtn" class="menubtn" aria-label="Mở menu">☰</button>
     <select id="cosel">${opts(S.me.companies, 'id', c => `${c.name}${c.tax_code ? ' – ' + c.tax_code : ''} (${c.regime})`, S.cid, S.me.companies.length ? undefined : '— Chưa có doanh nghiệp —')}</select>
@@ -83,7 +83,7 @@ async function route() {
 }
 window.addEventListener('hashchange', route);
 const page = (active, html) => { $('#app').innerHTML = shell(active, html); };
-const needCompany = () => { if (!S.meta) { page('', `<div class="card">Chưa có doanh nghiệp nào. ${S.me.user.is_admin ? '<a href="#/admin">Tạo doanh nghiệp</a>' : 'Liên hệ quản trị để được phân quyền.'}</div>`); return true; } return false; };
+const needCompany = () => { if (!S.meta) { page('', `<div class="card">Chưa có doanh nghiệp nào. ${S.me.user.is_admin ? '<a href="#/admin">Tạo doanh nghiệp</a>' : S.me.user.can_create_company ? '<a href="#/taodn">Thêm doanh nghiệp mới</a>' : 'Liên hệ quản trị để được phân quyền.'}</div>`); return true; } return false; };
 
 function renderLogin() {
   $('#app').innerHTML = `<div class="login card"><img class="login-logo" src="/logo.png" alt="Logo ATA"><h1>Kế toán ATA</h1><p class="mut login-sub">Công ty Cổ phần Tư vấn Thuế ATA</p>
@@ -1231,23 +1231,38 @@ on(/^\/admin$/, async () => {
   const users = await api('GET', '/admin/users');
   page('/admin', `<h1>Quản trị hệ thống</h1>
     <h2>Thêm doanh nghiệp</h2><div class="card">${companyForm({}, users.filter(u => u.active))}<button class="pri" id="addc" style="margin-top:10px">Tạo doanh nghiệp</button></div>
-    <h2>Người dùng và phân quyền</h2><div class="card"><div class="row"><div><label>Tên đăng nhập</label><input id="nu"></div><div><label>Họ tên</label><input id="nf"></div><div><label>Mật khẩu</label><input id="np" type="password"></div><div class="sm"><label>Quản trị hệ thống</label><input type="checkbox" id="na"></div><button class="pri" id="addu">Thêm người dùng</button></div></div>
+    <h2>Người dùng và phân quyền</h2><div class="card"><div class="row"><div><label>Tên đăng nhập</label><input id="nu"></div><div><label>Họ tên</label><input id="nf"></div><div><label>Mật khẩu</label><input id="np" type="password"></div><div class="sm"><label>Quản trị hệ thống</label><input type="checkbox" id="na"></div><div class="sm"><label title="Tự tạo DN khách hàng mới, tự thành Quản lý DN đó">Được tạo DN mới</label><input type="checkbox" id="ncc"></div><button class="pri" id="addu">Thêm người dùng</button></div></div>
     <div class="card"><table><tr><th>Tên đăng nhập</th><th>Họ tên</th><th>Vai trò</th><th>Doanh nghiệp được phân quyền</th><th></th></tr>
-    ${users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.full_name)}</td><td>${u.is_admin ? 'Quản trị' : 'Người dùng'}${u.active ? '' : ' <span class="tag warn">Đã khóa</span>'}${u.totp_on ? ' <span class="tag req" title="Đã bật xác thực 2 lớp">2FA</span>' : ''}</td><td>${u.is_admin ? '<span class="mut">Tất cả</span>' : u.memberships.map(m => `${esc(S.me.companies.find(c => c.id === m.company_id)?.name || m.company_id)} <span class="tag">${{ quanly: 'Quản lý', ketoan: 'Kế toán', xem: 'Chỉ xem' }[m.role]}</span>`).join('<br>')}</td><td><button data-u="${u.id}">Phân quyền</button></td></tr>`).join('')}</table></div>
+    ${users.map(u => `<tr><td>${esc(u.username)}</td><td>${esc(u.full_name)}</td><td>${u.is_admin ? 'Quản trị' : 'Người dùng'}${u.active ? '' : ' <span class="tag warn">Đã khóa</span>'}${u.totp_on ? ' <span class="tag req" title="Đã bật xác thực 2 lớp">2FA</span>' : ''}${!u.is_admin && u.can_create_company ? ' <span class="tag" title="Được tự tạo doanh nghiệp mới">Tạo DN</span>' : ''}</td><td>${u.is_admin ? '<span class="mut">Tất cả</span>' : u.memberships.map(m => `${esc(S.me.companies.find(c => c.id === m.company_id)?.name || m.company_id)} <span class="tag">${{ quanly: 'Quản lý', ketoan: 'Kế toán', xem: 'Chỉ xem' }[m.role]}</span>`).join('<br>')}</td><td><button data-u="${u.id}">Phân quyền</button></td></tr>`).join('')}</table></div>
     <div class="card" id="perm" style="display:none"></div>
     <h2>Nhật ký đăng nhập và thao tác (500 dòng gần nhất)</h2><div class="card" id="aaud" style="max-height:420px;overflow:auto"></div>`);
   api('GET', '/admin/audit').then(a => { $('#aaud').innerHTML = `<table><tr><th>Thời gian</th><th>Người dùng</th><th>Doanh nghiệp</th><th>Thao tác</th><th>Nội dung</th><th>IP</th></tr>${a.map(x => tr([esc(localTime(x.at)), esc(x.username || ''), esc(x.company || ''), x.action === 'Đăng nhập sai' ? '<span class="tag warn">Đăng nhập sai</span>' : esc(x.action), esc(x.detail), esc(x.ip || '')])).join('')}</table>`; }).catch(() => {});
   toggleRegime(); $('#c_regime').onchange = toggleRegime;
   $('#addc').onclick = async () => { try { const r = await api('POST', '/admin/companies', readCompany()); S.me = await api('GET', '/me'); S.cid = r.id; localStorage.setItem('cid', r.id); await loadMeta(); toast('Đã tạo doanh nghiệp'); location.hash = '#/settings'; } catch (e) { toast(e.message, true); } };
-  $('#addu').onclick = async () => { try { await api('POST', '/admin/users', { username: $('#nu').value, full_name: $('#nf').value, password: $('#np').value, is_admin: $('#na').checked }); toast('Đã thêm người dùng'); route(); } catch (e) { toast(e.message, true); } };
+  $('#addu').onclick = async () => { try { await api('POST', '/admin/users', { username: $('#nu').value, full_name: $('#nf').value, password: $('#np').value, is_admin: $('#na').checked, can_create_company: $('#ncc').checked }); toast('Đã thêm người dùng'); route(); } catch (e) { toast(e.message, true); } };
   $$('[data-u]').forEach(b => b.onclick = () => {
     const u = users.find(x => x.id == b.dataset.u), el = $('#perm'); el.style.display = '';
-    el.innerHTML = `<h2 style="margin-top:0">Phân quyền: ${esc(u.username)}</h2><div class="row"><div><label>Họ tên</label><input id="pf_n" value="${esc(u.full_name)}"></div><div><label>Đặt lại mật khẩu (bỏ trống nếu không đổi)</label><input id="pf_p" type="password"></div><div class="sm"><label>Quản trị</label><input type="checkbox" id="pf_a" ${u.is_admin ? 'checked' : ''}></div><div class="sm"><label>Đang hoạt động</label><input type="checkbox" id="pf_on" ${u.active ? 'checked' : ''}></div>${u.totp_on ? '<div><label>Xác thực 2 lớp</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pf_2fa"> Gỡ 2FA (người dùng mất điện thoại)</label></div>' : ''}</div>
+    el.innerHTML = `<h2 style="margin-top:0">Phân quyền: ${esc(u.username)}</h2><div class="row"><div><label>Họ tên</label><input id="pf_n" value="${esc(u.full_name)}"></div><div><label>Đặt lại mật khẩu (bỏ trống nếu không đổi)</label><input id="pf_p" type="password"></div><div class="sm"><label>Quản trị</label><input type="checkbox" id="pf_a" ${u.is_admin ? 'checked' : ''}></div><div class="sm"><label>Đang hoạt động</label><input type="checkbox" id="pf_on" ${u.active ? 'checked' : ''}></div><div class="sm"><label title="Tự tạo DN khách hàng mới, tự thành Quản lý DN đó. Chỉ quản trị xóa được DN.">Được tạo DN mới</label><input type="checkbox" id="pf_cc" ${u.can_create_company ? 'checked' : ''}></div>${u.totp_on ? '<div><label>Xác thực 2 lớp</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="pf_2fa"> Gỡ 2FA (người dùng mất điện thoại)</label></div>' : ''}</div>
       <table style="margin-top:10px"><tr><th>Doanh nghiệp</th><th>Quyền</th></tr>${S.me.companies.map(c => `<tr><td>${esc(c.name)}</td><td><select data-c="${c.id}"><option value="">Không truy cập</option>${[['quanly', 'Quản lý (toàn quyền DN)'], ['ketoan', 'Kế toán (nhập liệu)'], ['xem', 'Chỉ xem']].map(([k, n]) => `<option value="${k}" ${u.memberships.find(m => m.company_id === c.id)?.role === k ? 'selected' : ''}>${n}</option>`).join('')}</select></td></tr>`).join('')}</table>
       <button class="pri" id="pf_s" style="margin-top:10px">Lưu phân quyền</button>`;
-    $('#pf_s').onclick = async () => { try { await api('PUT', '/admin/users/' + u.id, { full_name: $('#pf_n').value, password: $('#pf_p').value, is_admin: $('#pf_a').checked, active: $('#pf_on').checked, reset_2fa: !!$('#pf_2fa')?.checked, memberships: $$('[data-c]').map(s => ({ company_id: +s.dataset.c, role: s.value })) }); toast('Đã lưu'); route(); } catch (e) { toast(e.message, true); } };
+    $('#pf_s').onclick = async () => { try { await api('PUT', '/admin/users/' + u.id, { full_name: $('#pf_n').value, password: $('#pf_p').value, is_admin: $('#pf_a').checked, active: $('#pf_on').checked, can_create_company: $('#pf_cc').checked, reset_2fa: !!$('#pf_2fa')?.checked, memberships: $$('[data-c]').map(s => ({ company_id: +s.dataset.c, role: s.value })) }); toast('Đã lưu'); route(); } catch (e) { toast(e.message, true); } };
     el.scrollIntoView();
   });
+});
+// ---------------- Nhân viên tự tạo doanh nghiệp mới (quyền "Được tạo DN mới") ----------------
+on(/^\/taodn$/, async () => {
+  if (S.me.user.is_admin) { location.hash = '#/admin'; return; }
+  if (!S.me.user.can_create_company) { location.hash = '#/'; return; }
+  page('/taodn', `<h1>Thêm doanh nghiệp mới</h1>
+    <div class="card"><p class="mut">Anh/chị sẽ tự động có quyền <b>Quản lý</b> và là nhân viên phụ trách DN vừa tạo. Kiểm tra kỹ mã số thuế: nếu DN đã có trên phần mềm, liên hệ quản trị để được phân quyền, không tạo trùng. Chỉ quản trị xóa được doanh nghiệp.</p>
+    ${companyForm({}, null)}<button class="pri" id="addc" style="margin-top:10px">Tạo doanh nghiệp</button></div>`);
+  toggleRegime(); $('#c_regime').onchange = toggleRegime;
+  $('#addc').onclick = async () => {
+    const o = readCompany();
+    if (!o.name?.trim()) return toast('Nhập tên doanh nghiệp', true);
+    if (!confirm(`Tạo doanh nghiệp "${o.name}"${o.tax_code ? ' – MST ' + o.tax_code : ''}?`)) return;
+    try { const r = await api('POST', '/companies', o); S.me = await api('GET', '/me'); S.cid = r.id; localStorage.setItem('cid', r.id); await loadMeta(); toast('Đã tạo doanh nghiệp. Tiếp theo: khai danh mục, số dư đầu kỳ.'); location.hash = '#/settings'; } catch (e) { toast(e.message, true); }
+  };
 });
 // ---------------- Duyệt tài khoản tự đăng ký ----------------
 const ROLE_N = { quanly: 'Quản lý (toàn quyền DN)', ketoan: 'Kế toán (nhập liệu)', xem: 'Chỉ xem' };

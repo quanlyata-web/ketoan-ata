@@ -40,7 +40,7 @@ const wrap = fn => (req, res) => { try { const r = fn(req, res); if (r !== undef
 function auth(req, res, next) {
   const s = req.cookies.sid && db.prepare('SELECT * FROM sessions WHERE token=? AND expires>?').get(req.cookies.sid, Date.now());
   if (!s) return res.status(401).json({ error: 'Chưa đăng nhập' });
-  req.user = db.prepare('SELECT id, username, full_name, is_admin, must_change, totp_on FROM users WHERE id=? AND active=1 AND status=\'active\'').get(s.user_id);
+  req.user = db.prepare('SELECT id, username, full_name, is_admin, must_change, totp_on, can_create_company FROM users WHERE id=? AND active=1 AND status=\'active\'').get(s.user_id);
   if (!req.user) return res.status(401).json({ error: 'Tài khoản đã bị khóa' });
   // Mật khẩu mặc định / quá yếu: chỉ cho xem thông tin và đổi mật khẩu
   if (req.user.must_change && !['/me', '/me/password', '/logout'].includes(req.path)) return res.status(403).json({ error: 'Vui lòng đổi mật khẩu trước khi sử dụng' });
@@ -265,7 +265,7 @@ app.delete('/api/tasks/:id', wrap(req => {
 
 // ---------- Quản trị hệ thống ----------
 app.get('/api/admin/users', adminOnly, wrap(() => {
-  const users = db.prepare('SELECT id, username, full_name, is_admin, active, contact, totp_on FROM users WHERE status=\'active\' ORDER BY username').all();
+  const users = db.prepare('SELECT id, username, full_name, is_admin, active, contact, totp_on, can_create_company FROM users WHERE status=\'active\' ORDER BY username').all();
   const ms = db.prepare('SELECT * FROM memberships').all();
   return users.map(u => ({ ...u, memberships: ms.filter(m => m.user_id === u.id) }));
 }));
@@ -274,14 +274,19 @@ app.post('/api/admin/users', adminOnly, wrap(req => {
   const b = req.body;
   if (!b.username || !b.password) throw new Error('Nhập tên đăng nhập và mật khẩu');
   if (String(b.password).length < 8) throw new Error('Mật khẩu tạm tối thiểu 8 ký tự');
-  const r = db.prepare('INSERT INTO users (username, password_hash, full_name, is_admin, must_change) VALUES (?,?,?,?,1)').run(b.username.trim(), hash(b.password), b.full_name || '', b.is_admin ? 1 : 0);
+  const r = db.prepare('INSERT INTO users (username, password_hash, full_name, is_admin, must_change, can_create_company) VALUES (?,?,?,?,1,?)').run(b.username.trim(), hash(b.password), b.full_name || '', b.is_admin ? 1 : 0, b.can_create_company ? 1 : 0);
   return { id: Number(r.lastInsertRowid) };
 }));
 app.put('/api/admin/users/:id', adminOnly, wrap(req => {
   const b = req.body, id = +req.params.id;
   if (db.prepare("SELECT 1 FROM users WHERE id=? AND coalesce(status,'active')<>'active'").get(id)) throw new Error('Tài khoản đang chờ duyệt: xử lý ở mục Duyệt tài khoản');
   tx(() => {
+    const prev = db.prepare('SELECT username, can_create_company FROM users WHERE id=?').get(id);
     db.prepare('UPDATE users SET full_name=?, is_admin=?, active=? WHERE id=?').run(b.full_name || '', b.is_admin ? 1 : 0, b.active === false ? 0 : 1, id);
+    if (b.can_create_company !== undefined && prev && !!prev.can_create_company !== !!b.can_create_company) {
+      db.prepare('UPDATE users SET can_create_company=? WHERE id=?').run(b.can_create_company ? 1 : 0, id);
+      audit(null, req.user.id, b.can_create_company ? 'Cấp quyền tạo DN mới' : 'Thu hồi quyền tạo DN mới', prev.username, req.ip);
+    }
     if (b.password) {
       if (String(b.password).length < 8) throw new Error('Mật khẩu tạm tối thiểu 8 ký tự');
       // Quản trị đặt lại mật khẩu cho người khác: người đó phải tự đổi ở lần đăng nhập tới, đăng xuất mọi phiên cũ
@@ -353,13 +358,31 @@ function setStaff(user, c, b) {
   db.prepare('UPDATE companies SET staff_id=?, reviewer_id=? WHERE id=?').run(staff, reviewer, c.id);
   TK.reassignOnStaffChange(c.id, c.staff_id, staff);
 }
-app.post('/api/admin/companies', adminOnly, wrap(req => {
-  const o = normCompany(req.body);
+function createCompany(user, body, ip) {
+  const o = normCompany(body);
+  const mst = String(o.tax_code || '').replace(/\s/g, '');
+  if (!user.is_admin && mst) {
+    const dup = db.prepare("SELECT name FROM companies WHERE replace(coalesce(tax_code,''),' ','')=?").get(mst);
+    if (dup) throw new Error(`Mã số thuế ${mst} đã có trên phần mềm (${dup.name}). Liên hệ quản trị để được phân quyền vào DN này, không tạo trùng.`);
+  }
   return tx(() => {
     const r = db.prepare(`INSERT INTO companies (${COMPANY_FIELDS.join(',')}) VALUES (${COMPANY_FIELDS.map(() => '?').join(',')})`).run(...COMPANY_FIELDS.map(f => o[f]));
     const id = Number(r.lastInsertRowid); seedCompany(id, o.regime);
-    setStaff(req.user, { id, staff_id: null, reviewer_id: null }, req.body); return { id };
+    if (user.is_admin) setStaff(user, { id, staff_id: null, reviewer_id: null }, body);
+    else {
+      // Nhân viên tự tạo: tự thành Quản lý DN, là nhân viên phụ trách; người kiểm tra do quản trị/quản lý chọn sau
+      db.prepare("INSERT OR REPLACE INTO memberships VALUES (?,?,'quanly')").run(user.id, id);
+      setStaff(user, { id, staff_id: null, reviewer_id: null }, { staff_id: user.id });
+    }
+    audit(id, user.id, 'Tạo doanh nghiệp', `${o.name}${mst ? ' – MST ' + mst : ''}`, ip);
+    return { id };
   });
+}
+app.post('/api/admin/companies', adminOnly, wrap(req => { req._audited = 1; return createCompany(req.user, req.body, req.ip); }));
+// Nhân viên được cấp quyền "Được tạo DN mới" (hoặc quản trị)
+app.post('/api/companies', wrap(req => {
+  if (!req.user.is_admin && !req.user.can_create_company) throw new Error('Tài khoản chưa được cấp quyền tạo doanh nghiệp mới. Liên hệ quản trị.');
+  req._audited = 1; return createCompany(req.user, req.body, req.ip);
 }));
 app.delete('/api/admin/companies/:id', adminOnly, wrap(req => {
   const c = db.prepare('SELECT * FROM companies WHERE id=?').get(+req.params.id);
