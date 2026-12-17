@@ -3,6 +3,7 @@ const express = require('express');
 const cookieParser = require('cookie-parser');
 const crypto = require('crypto');
 const path = require('path');
+const fs = require('fs');
 const { db, tx } = require('./src/db');
 const { REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES, HKD_LINES, isSimple } = require('./src/charts');
 const P = require('./src/posting');
@@ -23,7 +24,17 @@ app.use(cookieParser());
 // Nhập file (Excel, XML hóa đơn, sao kê) gửi kèm nội dung file: cho phép tới 25MB, chỉ sau khi đã đăng nhập (xem route)
 const jsonSmall = express.json({ limit: '2mb' }), jsonBig = express.json({ limit: '25mb' });
 app.use((req, res, next) => (/^\/api\/c\/\d+\/(import\/|files$)/.test(req.path) && req.cookies?.sid ? jsonBig : jsonSmall)(req, res, next));
-app.use(express.static(path.join(__dirname, 'public')));
+// Giao diện luôn mới sau mỗi lần cập nhật: trang chính không lưu đệm, app.js/style.css gắn ?v=<phiên bản theo nội dung file>
+// (Cloudflare mặc định cho trình duyệt giữ .js/.css 4 giờ; đổi đường dẫn thì trình duyệt buộc tải bản mới)
+const PUB = path.join(__dirname, 'public');
+const assetVer = f => { try { const st = fs.statSync(path.join(PUB, f)); return st.mtimeMs.toString(36).replace('.', '') + st.size.toString(36); } catch { return '0'; } };
+app.get(['/', '/index.html'], (req, res) => {
+  const html = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8')
+    .replace('href="/style.css"', `href="/style.css?v=${assetVer('style.css')}"`)
+    .replace('src="/app.js"', `src="/app.js?v=${assetVer('app.js')}"`);
+  res.set('Cache-Control', 'no-cache, no-store, must-revalidate').type('html').send(html);
+});
+app.use(express.static(PUB, { setHeaders: (res, f) => { if (/\.(js|css)$/.test(f)) res.set('Cache-Control', 'no-cache'); } }));
 
 // ---------- Mật khẩu & phiên ----------
 function hash(pw) { const salt = crypto.randomBytes(16).toString('hex'); return salt + ':' + crypto.scryptSync(pw, salt, 64).toString('hex'); }
