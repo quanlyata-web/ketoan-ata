@@ -249,6 +249,21 @@ app.post('/api/approvals/:id/reject', approverOnly, wrap(req => {
   return { ok: true };
 }));
 
+// ---------- Hướng dẫn sử dụng, hỏi đáp ----------
+const HA = require('./src/helpai');
+app.get('/api/help', wrap(req => ({ articles: HA.articles(), status: HA.status(), is_admin: !!req.user.is_admin })));
+app.post('/api/help/ask', async (req, res) => {
+  try {
+    req._audited = true; // câu hỏi đã ghi ở help_log
+    const b = req.body || {}, cidN = +b.company_id || null;
+    const company = cidN ? db.prepare('SELECT id, name, regime, tt58_group, vat_method FROM companies WHERE id=?').get(cidN) : null;
+    const role = company && (req.user.is_admin ? 'quanly' : db.prepare('SELECT role FROM memberships WHERE user_id=? AND company_id=?').get(req.user.id, company.id)?.role);
+    res.json(await HA.ask({ question: b.question, history: b.history, user: req.user, company: role ? company : null, role }));
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.get('/api/help/log', adminOnly, wrap(() => HA.recent(200)));
+app.put('/api/help/key', adminOnly, wrap(req => { const r = HA.saveKey(req.body?.key); audit(null, req.user.id, 'Cài khóa trợ lý AI', req.body?.key ? 'đặt khóa mới' : 'xóa khóa', req.ip); req._audited = true; return r; }));
+
 // ---------- Công việc, hạn nộp hồ sơ (mọi DN được phân quyền) ----------
 app.get('/api/tasks', wrap(req => TK.list(req.user, req.query)));
 app.post('/api/tasks', wrap(req => TK.create(req.user, req.body || {})));
