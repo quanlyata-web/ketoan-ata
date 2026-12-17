@@ -128,6 +128,8 @@ addCol('users', 'reg_ip', 'TEXT');
 addCol('users', 'reviewed_by', 'INTEGER');
 addCol('users', 'reviewed_at', 'TEXT');
 addCol('users', 'review_note', 'TEXT');
+// Quyền riêng: nhân viên được tự tạo doanh nghiệp mới (tự thành Quản lý DN đó; chỉ quản trị xóa được DN)
+addCol('users', 'can_create_company', 'INTEGER DEFAULT 0');
 addCol('audit_log', 'ip', 'TEXT');
 for (const c of ['voucher_id', 'line_no', 'line_id']) addCol('assets', c, 'INTEGER');
 // dữ liệu cũ: chép đối tượng chung sang vế phù hợp
