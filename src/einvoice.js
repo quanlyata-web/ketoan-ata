@@ -19,6 +19,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS einv_rules (
   updated_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (company_id, dir, tax_code, name_key)
 );
 CREATE INDEX IF NOT EXISTS ix_vouchers_inv ON vouchers(company_id, inv_tax, invoice_no);`);
+// Bỏ chức năng đăng nhập cổng thuế tự động (cổng chặn truy cập tự động): xóa tài khoản, mật khẩu đã lưu
+db.exec('DROP TABLE IF EXISTS gdt_accounts');
 
 // ---------- Đọc XML tối giản ----------
 function parseXml(str) {

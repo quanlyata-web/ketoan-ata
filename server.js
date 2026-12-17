@@ -626,18 +626,6 @@ co.post('/import/einvoice', (req, res) => {
     res.json(r);
   } catch (e) { res.status(400).json({ error: e.message }); }
 });
-// ---------- Lấy hóa đơn trực tiếp từ cổng hoadondientu.gdt.gov.vn ----------
-const GDT = require('./src/gdt');
-co.get('/gdt/account', wrap(req => GDT.getAccount(cid(req))));
-co.put('/gdt/account', wrap(req => { const r = GDT.saveAccount(cid(req), req.body || {}, req.user.id); audit(cid(req), req.user.id, 'Lưu tài khoản cổng hóa đơn điện tử', r.username, req.ip); return r; }));
-co.delete('/gdt/account', wrap(req => { GDT.removeAccount(cid(req)); audit(cid(req), req.user.id, 'Xóa tài khoản cổng hóa đơn điện tử', '', req.ip); return { ok: true }; }));
-co.post('/gdt/fetch', async (req, res) => {
-  try {
-    const r = await GDT.fetchInvoices(req.company, req.body || {});
-    if (!r.need_captcha) audit(cid(req), req.user.id, 'Lấy hóa đơn từ cổng thuế', `${r.dir} ${r.from}..${r.to}: ${r.found} HĐ, ${r.files.length} mới`, req.ip);
-    res.json(r);
-  } catch (e) { res.status(400).json({ error: e.message }); }
-});
 // ---------- Nhập sao kê ngân hàng (Excel) -> chứng từ báo có / báo nợ ----------
 const BK = require('./src/bank');
 co.post('/import/bank', (req, res) => {
