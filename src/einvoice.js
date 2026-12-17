@@ -156,6 +156,7 @@ function readOne(buf, name, out, seen, depth) {
     for (const [k, get] of Object.entries(z)) {
       if (k.endsWith('/') || /(^|\/)(__MACOSX|\.)/.test(k)) continue;
       const kl = k.toLowerCase();
+      if (kl.endsWith('.pdf')) out.pdf.push(k);
       if (!/\.(xml|zip|xlsx|txt|inv)$/.test(kl) && /\.(html?|js|css|pdf|png|jpe?g|gif|json|sig|p7s)$/.test(kl)) continue;
       seen.push(k);
       try { readOne(get(), name + '/' + k, out, seen, depth + 1); } catch (e) { out.err.push(k + ': ' + e.message); }
@@ -173,13 +174,15 @@ function parseFiles(files) {
   for (const f of files) {
     const buf = Buffer.from(String(f.data).replace(/^data:[^,]*,/, ''), 'base64'), n = String(f.name || '').toLowerCase();
     try {
+      if (n.endsWith('.pdf')) { bad.push({ file: f.name, msg: 'Hóa đơn PDF chỉ là bản thể hiện, phần mềm không đọc được số liệu. Anh/chị tải file XML của hóa đơn rồi nhập lại.' }); continue; }
       if (!/\.(xml|zip|xlsx)$/.test(n)) { bad.push({ file: f.name, msg: 'Chỉ nhận file .xml, .zip hoặc .xlsx' }); continue; }
       if (!buf.length) { bad.push({ file: f.name, msg: 'File rỗng (0 byte). Anh/chị tải lại file từ cổng hóa đơn.' }); continue; }
       if (n.endsWith('.zip') && !isZip(buf)) { bad.push({ file: f.name, msg: 'File không phải file nén .zip hợp lệ (có thể tải về bị lỗi, hoặc là file .rar/.7z đổi đuôi). Anh/chị giải nén rồi chọn các file .xml bên trong.' }); continue; }
-      const r = { list: [], err: [] }, seen = [];
+      const r = { list: [], err: [], pdf: [] }, seen = [];
       readOne(buf, f.name, r, seen, 0);
       out.push(...r.list);
-      if (!r.list.length) bad.push({ file: f.name, msg: 'Không tìm thấy hóa đơn điện tử nào trong file'
+      if (!r.list.length && r.pdf.length && !seen.length) bad.push({ file: f.name, msg: `File nén chỉ có hóa đơn PDF (${r.pdf.slice(0, 5).join(', ')}${r.pdf.length > 5 ? ', …' : ''}). Hóa đơn PDF chỉ là bản thể hiện để xem/in, phần mềm không đọc được số liệu. Anh/chị tải file XML hóa đơn (trên hoadondientu.gdt.gov.vn: chọn hóa đơn > "Tải XML"; hoặc trên cổng của nhà cung cấp hóa đơn) rồi nhập lại.` });
+      else if (!r.list.length) bad.push({ file: f.name, msg: 'Không tìm thấy hóa đơn điện tử nào trong file'
         + (n.endsWith('.zip') ? (seen.length ? ` (trong file nén có: ${seen.slice(0, 8).join(', ')}${seen.length > 8 ? ', …' : ''})` : ' (file nén không có file nào bên trong)') : '')
         + (r.err.length ? '. Lỗi: ' + r.err.slice(0, 3).join('; ') : '')
         + '. File XML hóa đơn hợp lệ phải có thẻ <HDon> theo Quyết định 1510/QĐ-TCT.' });
