@@ -128,16 +128,67 @@ function fromExcel(buf, fname) {
   return out;
 }
 
+// Giải mã nội dung file văn bản: UTF-8 (có/không BOM) hoặc UTF-16
+function decodeText(buf) {
+  if (buf[0] === 0xff && buf[1] === 0xfe) return buf.slice(2).toString('utf16le');
+  if (buf[0] === 0xfe && buf[1] === 0xff) { const b = Buffer.from(buf.slice(2)); b.swap16(); return b.toString('utf16le'); }
+  if (buf.length > 3 && buf[0] === 0x3c && buf[1] === 0) return buf.toString('utf16le');
+  return buf.toString('utf8');
+}
+const isZip = buf => buf.length > 4 && buf.readUInt32LE(0) === 0x04034b50;
+const looksXml = s => /^\s*(\ufeff)?\s*</.test(s);
+
+// Đọc hóa đơn từ một chuỗi XML; nếu không thấy thẻ HDon thì thử XML hóa đơn bị nhúng dạng escape (&lt;HDon&gt;) hoặc base64
+function fromXmlAny(str, fname) {
+  let list = fromXml(str, fname);
+  if (list.length) return list;
+  if (/&lt;(\w+:)?HDon[\s&]/.test(str)) { list = fromXml(X.unesc(str), fname); if (list.length) return list; }
+  for (const m of str.matchAll(/>\s*([A-Za-z0-9+/=\r\n]{200,})\s*</g)) {
+    try { const t = decodeText(Buffer.from(m[1].replace(/\s+/g, ''), 'base64')); if (/<(\w+:)?HDon[\s>]/.test(t)) { list = fromXml(t, fname); if (list.length) return list; } } catch { }
+  }
+  return [];
+}
+
+// Một file (hoặc một mục trong zip): nhận .xml, .zip (kể cả zip lồng trong zip), .xlsx; mục không rõ đuôi thì nhận theo nội dung
+function readOne(buf, name, out, seen, depth) {
+  const n = name.toLowerCase();
+  if (isZip(buf) && !n.endsWith('.xlsx')) {
+    if (depth > 3) return;
+    const z = X.unzip(buf);
+    for (const [k, get] of Object.entries(z)) {
+      if (k.endsWith('/') || /(^|\/)(__MACOSX|\.)/.test(k)) continue;
+      const kl = k.toLowerCase();
+      if (kl.endsWith('.pdf')) out.pdf.push(k);
+      if (!/\.(xml|zip|xlsx|txt|inv)$/.test(kl) && /\.(html?|js|css|pdf|png|jpe?g|gif|json|sig|p7s)$/.test(kl)) continue;
+      seen.push(k);
+      try { readOne(get(), name + '/' + k, out, seen, depth + 1); } catch (e) { out.err.push(k + ': ' + e.message); }
+    }
+    return;
+  }
+  if (n.endsWith('.xlsx')) { out.list.push(...fromExcel(buf, name)); return; }
+  const s = decodeText(buf);
+  if (n.endsWith('.xml') || looksXml(s)) out.list.push(...fromXmlAny(s, name));
+}
+
 // files: [{ name, data(base64) }]
 function parseFiles(files) {
   const out = [], bad = [];
   for (const f of files) {
     const buf = Buffer.from(String(f.data).replace(/^data:[^,]*,/, ''), 'base64'), n = String(f.name || '').toLowerCase();
     try {
-      if (n.endsWith('.xml')) out.push(...fromXml(buf.toString('utf8'), f.name));
-      else if (n.endsWith('.zip')) { const z = X.unzip(buf); for (const [k, get] of Object.entries(z)) if (k.toLowerCase().endsWith('.xml')) out.push(...fromXml(get().toString('utf8'), f.name + '/' + k)); }
-      else if (n.endsWith('.xlsx')) out.push(...fromExcel(buf, f.name));
-      else bad.push({ file: f.name, msg: 'Chỉ nhận file .xml, .zip hoặc .xlsx' });
+      if (n.endsWith('.pdf')) { bad.push({ file: f.name, msg: 'Hóa đơn PDF chỉ là bản thể hiện, phần mềm không đọc được số liệu. Anh/chị tải file XML của hóa đơn rồi nhập lại.' }); continue; }
+      if (!/\.(xml|zip|xlsx)$/.test(n)) { bad.push({ file: f.name, msg: 'Chỉ nhận file .xml, .zip hoặc .xlsx' }); continue; }
+      if (!buf.length) { bad.push({ file: f.name, msg: 'File rỗng (0 byte). Anh/chị tải lại file từ cổng hóa đơn.' }); continue; }
+      if (n.endsWith('.zip') && !isZip(buf)) { bad.push({ file: f.name, msg: 'File không phải file nén .zip hợp lệ (có thể tải về bị lỗi, hoặc là file .rar/.7z đổi đuôi). Anh/chị giải nén rồi chọn các file .xml bên trong.' }); continue; }
+      const r = { list: [], err: [], pdf: [] }, seen = [];
+      readOne(buf, f.name, r, seen, 0);
+      out.push(...r.list);
+      if (!r.list.length && r.pdf.length && !seen.length) bad.push({ file: f.name, msg: `File nén chỉ có hóa đơn PDF (${r.pdf.slice(0, 5).join(', ')}${r.pdf.length > 5 ? ', …' : ''}). Hóa đơn PDF chỉ là bản thể hiện để xem/in, phần mềm không đọc được số liệu. Anh/chị tải file XML hóa đơn (trên hoadondientu.gdt.gov.vn: chọn hóa đơn > "Tải XML"; hoặc trên cổng của nhà cung cấp hóa đơn) rồi nhập lại.` });
+      else if (!r.list.length) bad.push({ file: f.name, msg: 'Không tìm thấy hóa đơn điện tử nào trong file'
+        + (n.endsWith('.zip') ? (seen.length ? ` (trong file nén có: ${seen.slice(0, 8).join(', ')}${seen.length > 8 ? ', …' : ''})` : ' (file nén không có file nào bên trong)') : '')
+        + (r.err.length ? '. Lỗi: ' + r.err.slice(0, 3).join('; ') : '')
+        + '. File XML hóa đơn hợp lệ phải có thẻ <HDon> theo Quyết định 1510/QĐ-TCT.' });
+      else if (r.err.length) bad.push({ file: f.name, msg: 'Một số mục trong file nén không đọc được: ' + r.err.slice(0, 3).join('; ') });
     } catch (e) { bad.push({ file: f.name, msg: e.message }); }
   }
   return { invoices: out, bad };
