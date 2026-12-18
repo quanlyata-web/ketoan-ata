@@ -697,6 +697,11 @@ on(/^\/nhaphd\/(BAN|MUA)$/, async (T) => {
     <div class="card"><p class="mut" style="margin-top:0">Chọn một hoặc nhiều file: <b>XML hóa đơn</b> (hoặc file <b>.zip</b> chứa nhiều XML) tải từ hoadondientu.gdt.gov.vn hay email người bán, hoặc <b>Excel danh sách hóa đơn</b> xuất từ cổng (chỉ có số tổng, không có chi tiết hàng hóa: nên dùng XML khi cần theo dõi kho). Phần mềm tự nhận hóa đơn bán ra hay mua vào theo MST của DN (${esc(m.company.tax_code || 'chưa khai MST')}), báo hóa đơn trùng, bị hủy, bị thay thế; tự thêm khách hàng, NCC, hàng hóa mới; ghi nhớ cách hạch toán từng mặt hàng cho lần sau.</p>
     <div class="row"><div class="w2"><label>File hóa đơn</label><input type="file" id="hf" multiple accept=".xml,.zip,.xlsx"></div>
     <div><label>Thanh toán</label><select id="hpay"><option value="">Ghi nợ (chưa thanh toán)</option>${opts(m.cash, 'id', 'name', '')}</select></div></div></div>
+    <div class="card"><h3 style="margin:0 0 6px">Tải hóa đơn từ cổng hoadondientu.gdt.gov.vn</h3><ol style="margin:0;padding-left:20px">
+      <li>Đăng nhập <a href="https://hoadondientu.gdt.gov.vn" target="_blank" rel="noopener">hoadondientu.gdt.gov.vn</a> bằng tài khoản của DN (MST ${esc(m.company.tax_code || '')}).</li>
+      <li>Tra cứu → Tra cứu hóa đơn → thẻ <b>${T === 'BAN' ? 'bán ra' : 'mua vào'}</b>; chọn ngày lập trong tháng; với từng mục Kết quả kiểm tra (đã cấp mã, không mã, máy tính tiền): Tìm kiếm → <b>Xuất Excel</b>.</li>
+      <li>Cần chi tiết hàng hóa (theo dõi kho): tải thêm <b>XML</b> của từng hóa đơn đó (file .zip, không cần giải nén).</li>
+      <li>Chọn tất cả file vừa tải ở ô <b>File hóa đơn</b> phía trên (chọn nhiều file một lần được). Hóa đơn trùng, đã hủy, đã nhập trước đó được tự bỏ qua.</li></ol></div>
     <div id="hres"></div>`);
   let files = [], A = null;
   const draw = () => {
