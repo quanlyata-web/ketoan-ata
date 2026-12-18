@@ -743,7 +743,7 @@ on(/^\/nhaphd\/(BAN|MUA)$/, async (T) => {
       try {
         const maps = Object.fromEntries(A.groups.map(g => [g.key, g.sug]));
         const r = await api('POST', C('/import/einvoice'), { files, apply: true, selected, maps, dir: T, payment: $('#hpay').value ? { all: $('#hpay').value } : {} });
-        toast(`Đã ghi ${r.created} chứng từ`); await loadMeta(); location.hash = '#/hachtoan/' + tab;
+        toast(`Đã ghi ${r.created} chứng từ` + (r.skipped?.length ? `; bỏ qua ${r.skipped.length} HĐ không có số tiền (${r.skipped.join(', ')})` : '')); await loadMeta(); location.hash = '#/hachtoan/' + tab;
       } catch (e) { toast(e.message, true); $('#hok').disabled = false; }
     };
   };

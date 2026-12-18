@@ -194,6 +194,7 @@ function parseFiles(files) {
   return { invoices: out, bad };
 }
 
+const isZeroInv = inv => !Math.round(inv.total || 0) && !Math.round(inv.vat || 0) && !inv.lines.some(l => Math.round(l.amount || 0) || Math.round(l.vat_amount || 0) || l.qty);
 const dirOf = (c, inv) => { const t = cleanTax(c.tax_code); if (t && inv.seller.tax === t) return 'BAN'; if (t && inv.buyer.tax === t) return 'MUA'; return null; };
 const keyOf = (dir, inv, l) => `${dir}|${dir === 'BAN' ? '' : inv.seller.tax}|${l.summary ? '*' : normName(l.name)}`;
 
@@ -229,7 +230,8 @@ function analyze(company, files, forceDir) {
       seen.add(k);
       if (st && /(thay the|dieu chinh)/.test(st)) o.msg = inv.status;
       if (inv.rel) o.msg = (inv.rel.type === 1 ? 'Thay thế' : 'Điều chỉnh') + ` HĐ ${inv.rel.series} số ${inv.rel.number}` + (o.msg ? ' · ' + o.msg : '');
-      if (inv.source === 'excel' && /khong hop le|sai/.test(X.norm(inv.check))) o.msg = (o.msg ? o.msg + ' · ' : '') + inv.check;
+      if (inv.source === 'excel' && /khong hop le|sai/.test(X.norm(inv.check))) o.msg = (o.msg ? o.msg + ' · ' : '') + inv.check;      // HĐ điều chỉnh/thay thế chỉ sửa thông tin (tên, địa chỉ, MST...), không có số tiền: không phát sinh bút toán
+      if (o.status === 'new' && isZeroInv(inv)) { o.status = 'skip'; o.msg = (o.msg ? o.msg + ' · ' : '') + 'Không có số tiền (điều chỉnh thông tin): không cần ghi sổ'; }
     }
     if (['new'].includes(o.status)) for (const l of inv.lines) {
       const key = keyOf(dir, inv, l);
@@ -255,7 +257,7 @@ function analyze(company, files, forceDir) {
 function apply(company, userId, files, { selected = [], maps = {}, forceDir = null, payment = {} }) {
   const cid = company.id, M = mapFor(company.regime), A = analyze(company, files, forceDir);
   const { invoices } = parseFiles(files);
-  const sel = new Set(selected.map(Number)), created = [];
+  const sel = new Set(selected.map(Number)), created = [], skipped = [];
   const lines = db.prepare('SELECT * FROM business_lines WHERE company_id=? ORDER BY id').all(cid);
   tx(() => {
     const itemCache = new Map();
@@ -284,6 +286,7 @@ function apply(company, userId, files, { selected = [], maps = {}, forceDir = nu
     for (const o of A.invoices) {
       if (!sel.has(o.i) || o.status !== 'new') continue;
       const inv = invoices[o.i], dir = o.dir;
+      if (isZeroInv(inv)) { skipped.push(`${o.series} số ${o.number}`); continue; }
       const vlines = [];
       for (const l of inv.lines) {
         const key = keyOf(dir, inv, l), g = A.groups.find(x => x.key === key), mp = { ...(g?.sug || {}), ...(maps[key] || {}) };
@@ -306,14 +309,18 @@ function apply(company, userId, files, { selected = [], maps = {}, forceDir = nu
       }
       const partner_id = partnerFor(dir, o.partner);
       const pay = payment[o.i] || payment.all || null;
-      const vid = P.saveVoucher(company, userId, { type: dir, date: inv.date, description: `${dir === 'BAN' ? 'Bán hàng' : 'Mua hàng'} theo HĐ ${o.series} số ${o.number} – ${o.partner.name}`.slice(0, 250),
-        partner_id, cash_account_id: pay ? +pay : null, invoice_no: o.number, invoice_date: inv.date, has_invoice: true, lines: vlines });
+      // HĐ điều chỉnh giảm có thể ghi số lượng âm: không ghi nhập/xuất kho, chỉ ghi giảm doanh thu/chi phí và thuế
+      for (const v of vlines) if (v.qty < 0) v.qty = 0;
+      let vid;
+      try { vid = P.saveVoucher(company, userId, { type: dir, date: inv.date, description: `${dir === 'BAN' ? 'Bán hàng' : 'Mua hàng'} theo HĐ ${o.series} số ${o.number} – ${o.partner.name}`.slice(0, 250),
+        partner_id, cash_account_id: pay ? +pay : null, invoice_no: o.number, invoice_date: inv.date, has_invoice: true, lines: vlines }); }
+      catch (e) { throw new Error(`HĐ ${o.series} số ${o.number}: ${e.message}. Chưa ghi hóa đơn nào, anh/chị bỏ chọn hóa đơn này rồi ghi lại.`); }
       db.prepare('UPDATE vouchers SET inv_series=?, inv_tax=?, inv_source=? WHERE id=?').run(o.series, o.partner.tax || null, inv.source, vid);
       created.push(vid);
     }
   });
   if (created.length) P.recalcCosts(cid);
-  return { created: created.length, ids: created };
+  return { created: created.length, ids: created, skipped };
 }
 
 module.exports = { analyze, apply, parseFiles, fromXml, fromExcel };
