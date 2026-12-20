@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 const { db, tx } = require('./src/db');
-const { REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES, HKD_LINES, isSimple } = require('./src/charts');
+const { REGIMES, MAP, mapFor, CP_GROUPS, cpBase, DEFAULT_LINES, HKD_LINES, isSimple } = require('./src/charts');
 const P = require('./src/posting');
 const R = require('./src/reports');
 const TK = require('./src/tasks');
@@ -416,6 +416,13 @@ co.use((req, res, next) => {
 });
 const managerOnly = (req, res, next) => req.role === 'quanly' ? next() : res.status(403).json({ error: 'Chỉ người quản lý DN được thực hiện' });
 const cid = req => req.company.id;
+// 6 nhóm S2b + nhóm chi tiết người dùng tự thêm (xếp ngay dưới nhóm gốc), vd { a:..., 'a.3':..., b:... }
+function cpGroupsFor(companyId) {
+  const subs = db.prepare('SELECT * FROM cp_subgroups WHERE company_id=? ORDER BY name').all(companyId);
+  const o = {};
+  for (const [k, n] of Object.entries(CP_GROUPS)) { o[k] = n; for (const g of subs.filter(g => g.parent === k)) o[k + '.' + g.id] = g.name; }
+  return o;
+}
 
 co.get('/meta', wrap(req => ({
   company: req.company, role: req.role, regime: REGIMES_PUBLIC[req.company.regime],
@@ -426,7 +433,7 @@ co.get('/meta', wrap(req => ({
   lines: db.prepare('SELECT * FROM business_lines WHERE company_id=? ORDER BY id').all(cid(req)),
   whs: db.prepare('SELECT * FROM warehouses WHERE company_id=? ORDER BY code').all(cid(req)),
   cos: db.prepare('SELECT * FROM cost_objects WHERE company_id=? ORDER BY code').all(cid(req)),
-  types: P.TYPE_NAMES, thu: P.THU_PURPOSES, chi: P.CHI_PURPOSES, cp_groups: CP_GROUPS, map: mapFor(req.company.regime), books: R.bookList(req.company),
+  types: P.TYPE_NAMES, thu: P.THU_PURPOSES, chi: P.CHI_PURPOSES, cp_groups: cpGroupsFor(cid(req)), map: mapFor(req.company.regime), books: R.bookList(req.company),
 })));
 
 co.get('/members', wrap(req => req.user.is_admin
@@ -461,6 +468,7 @@ const CATALOGS = {
   cost_objects: ['code', 'name', 'kind'],
   cash_accounts: ['name', 'kind', 'bank_no', 'bank_name', 'account_code'],
   business_lines: ['name', 'vat_pct', 'cit_pct'],
+  cp_subgroups: ['parent', 'name'],
 };
 for (const [t, fields] of Object.entries(CATALOGS)) {
   const fix = (b) => {
@@ -468,26 +476,48 @@ for (const [t, fields] of Object.entries(CATALOGS)) {
     if (t === 'cash_accounts') { o.kind = o.kind === 'NH' ? 'NH' : 'TM'; o.account_code = o.kind === 'NH' ? MAP.bank : MAP.cash; }
     for (const f of ['is_customer', 'is_supplier', 'is_employee']) if (f in o) o[f] = o[f] ? 1 : 0;
     if (!o.name) throw new Error('Nhập tên');
+    if (t === 'cp_subgroups') {
+      if (!CP_GROUPS[o.parent]) throw new Error('Chọn nhóm chi phí theo mẫu S2b (a, b, c, d, đ, e)');
+      o.name = String(o.name).trim().slice(0, 120);
+    }
     return o;
   };
-  co.get('/' + t, wrap(req => db.prepare(`SELECT * FROM ${t} WHERE company_id=? ORDER BY ${['cash_accounts', 'business_lines'].includes(t) ? 'id' : 'code'}`).all(cid(req))));
+  co.get('/' + t, wrap(req => db.prepare(`SELECT * FROM ${t} WHERE company_id=? ORDER BY ${['cash_accounts', 'business_lines'].includes(t) ? 'id' : t === 'cp_subgroups' ? 'parent, name' : 'code'}`).all(cid(req))));
   co.post('/' + t, wrap(req => {
     const o = fix(req.body);
+    if (t === 'cp_subgroups' && db.prepare('SELECT 1 FROM cp_subgroups WHERE company_id=? AND parent=? AND lower(name)=lower(?)').get(cid(req), o.parent, o.name)) throw new Error('Nhóm chi phí này đã có');
     const r = db.prepare(`INSERT INTO ${t} (company_id, ${fields.join(',')}) VALUES (?, ${fields.map(() => '?').join(',')})`).run(cid(req), ...fields.map(f => o[f]));
     return { id: Number(r.lastInsertRowid) };
   }));
   co.put('/' + t + '/:id', wrap(req => {
     const o = fix(req.body);
+    if (t === 'cp_subgroups') {
+      const g = db.prepare('SELECT * FROM cp_subgroups WHERE id=? AND company_id=?').get(+req.params.id, cid(req));
+      if (g && g.parent !== o.parent && cpUsed(cid(req), g)) throw new Error('Nhóm đã phát sinh nghiệp vụ, không đổi nhóm S2b được (chỉ sửa tên)');
+    }
     db.prepare(`UPDATE ${t} SET ${fields.map(f => f + '=?').join(',')} WHERE id=? AND company_id=?`).run(...fields.map(f => o[f]), +req.params.id, cid(req));
     return { ok: true };
   }));
   co.delete('/' + t + '/:id', wrap(req => {
+    if (t === 'cp_subgroups') {
+      const g = db.prepare('SELECT * FROM cp_subgroups WHERE id=? AND company_id=?').get(+req.params.id, cid(req));
+      if (g && cpUsed(cid(req), g)) throw new Error('Nhóm đã được dùng trên chứng từ, không xóa được');
+      db.prepare('DELETE FROM cp_subgroups WHERE id=? AND company_id=?').run(+req.params.id, cid(req));
+      return { ok: true };
+    }
     const cols = { partners: ['partner_id', 'debit_partner_id', 'credit_partner_id'], items: ['item_id'], cash_accounts: ['debit_cash_id', 'credit_cash_id'], business_lines: ['bl_id'], warehouses: ['debit_wh_id', 'credit_wh_id'], cost_objects: ['cost_object_id'] }[t];
     const used = db.prepare(`SELECT 1 FROM journal WHERE company_id=? AND (${cols.map(c => c + '=?').join(' OR ')}) LIMIT 1`).get(cid(req), ...cols.map(() => +req.params.id));
     if (used) throw new Error('Đã phát sinh nghiệp vụ, không xóa được');
     db.prepare(`DELETE FROM ${t} WHERE id=? AND company_id=?`).run(+req.params.id, cid(req));
     return { ok: true };
   }));
+}
+
+function cpUsed(companyId, g) {
+  const k = g.parent + '.' + g.id;
+  return db.prepare(`SELECT 1 FROM journal WHERE company_id=? AND cp_group=?
+    UNION ALL SELECT 1 FROM voucher_lines l JOIN vouchers v ON v.id=l.voucher_id WHERE v.company_id=? AND l.cp_group=?
+    UNION ALL SELECT 1 FROM einv_rules WHERE company_id=? AND cp_group=? LIMIT 1`).get(companyId, k, companyId, k, companyId, k);
 }
 
 // Tài khoản chi tiết (TT133)

@@ -237,6 +237,9 @@ const CP_GROUPS = {
   'đ': 'Chi phí lãi tiền vay',
   e: 'Chi phí khác',
 };
+// Nhóm chi phí chi tiết do người dùng tự thêm (bảng cp_subgroups): mã lưu dạng "<nhóm S2b>.<id>", vd "e.5".
+// Sổ S2b, BCTC... luôn cộng vào nhóm gốc (phần trước dấu chấm).
+const cpBase = k => (k ? String(k).split('.')[0] : k);
 
 // Ngành nghề mặc định: tỷ lệ % GTGT (Luật Thuế GTGT 2024) và % TNDN (Điều 11 Luật Thuế TNDN 2025, Điều 12 NĐ 320/2025/NĐ-CP – DN doanh thu ≤ 3 tỷ)
 const DEFAULT_LINES = [
@@ -260,4 +263,4 @@ const HKD_LINES = [
 const SIMPLE = ['TT58', 'HKD'];
 const isSimple = r => SIMPLE.includes(typeof r === 'string' ? r : r?.regime);
 
-module.exports = { TT133, TT200, TT99, TT24, REGIMES, MAP, mapFor, CP_GROUPS, DEFAULT_LINES, HKD_LINES, SIMPLE, isSimple };
+module.exports = { TT133, TT200, TT99, TT24, REGIMES, MAP, mapFor, CP_GROUPS, cpBase, DEFAULT_LINES, HKD_LINES, SIMPLE, isSimple };
