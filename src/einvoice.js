@@ -78,7 +78,8 @@ function fromXml(xml, fname) {
       currency: txt(tc, 'DVTTe') || 'VND', fx: num(txt(tc, 'TGia')) || 1,
       seller: party(kid(nd, 'NBan')), buyer: party(kid(nd, 'NMua')), lines,
       total: num(txt(tt, 'TgTCThue')) || lines.reduce((s, l) => s + l.amount, 0), vat: vat || lines.reduce((s, l) => s + l.vat_amount, 0), pay: num(txt(tt, 'TgTTTBSo')),
-      rel: rel ? { type: +txt(rel, 'TCHDon'), series: txt(rel, 'KHMSHDCLQuan') + txt(rel, 'KHHDCLQuan'), number: txt(rel, 'SHDCLQuan') } : null,
+      // TTHDLQuan: TCHDon 1 = thay thế, 2 = điều chỉnh (QĐ 1510/QĐ-TCT; Điều 19 NĐ 123/2020 sửa bởi NĐ 70/2025)
+      rel: rel ? { type: +txt(rel, 'TCHDon'), series: txt(rel, 'KHMSHDCLQuan') + txt(rel, 'KHHDCLQuan'), number: txt(rel, 'SHDCLQuan').replace(/^0+(?=\d)/, ''), date: X.toDate(txt(rel, 'NLHDCLQuan')) } : null,
     });
   }
   return list;
@@ -208,10 +209,16 @@ function analyze(company, files, forceDir) {
   const cid = company.id, M = mapFor(company.regime), { invoices, bad } = parseFiles(files);
   const items = db.prepare('SELECT * FROM items WHERE company_id=?').all(cid);
   const groups = new Map(), seen = new Set();
+  // HĐ gốc bị thay thế bởi một HĐ khác trong cùng lô file: không ghi sổ HĐ gốc
+  const pairKey = (a, b, series, no) => `${a}|${b}|${series}|${String(no).replace(/^0+(?=\d)/, '')}`, replacedBy = new Map();
+  for (const inv of invoices) if (inv.rel && inv.rel.type === 1) replacedBy.set(pairKey(inv.seller.tax, inv.buyer.tax, inv.rel.series, inv.rel.number), { series: (inv.form || '') + (inv.symbol || ''), number: inv.number });
   const res = invoices.map((inv, i) => {
     const dir = dirOf(company, inv) || forceDir || null;
     const o = { i, dir, file: inv.file, source: inv.source, series: (inv.form || '') + (inv.symbol || ''), number: inv.number, date: inv.date, seller: inv.seller, buyer: inv.buyer, total: inv.total, vat: inv.vat, pay: inv.pay, currency: inv.currency, rel: inv.rel, nlines: inv.lines.length, status: 'new', msg: '' };
     const other = dir === 'BAN' ? inv.buyer : inv.seller;
+    // Loại hóa đơn: Mới / Điều chỉnh / Thay thế
+    const stn = X.norm(inv.status || '');
+    o.kind = inv.rel ? (inv.rel.type === 1 ? 'replace' : 'adjust') : /dieu chinh/.test(stn) && !/bi dieu chinh/.test(stn) ? 'adjust' : /thay the/.test(stn) && !/bi thay the/.test(stn) ? 'replace' : 'new';
     o.partner = other;
     const st = X.norm(inv.status || '');
     if (!dir) { o.status = 'error'; o.msg = `MST DN (${company.tax_code || 'chưa khai'}) không trùng MST người bán hay người mua`; }
@@ -228,9 +235,19 @@ function analyze(company, files, forceDir) {
       if (dup) { o.status = 'dup'; o.msg = 'Đã có chứng từ ' + dup.number; }
       else if (seen.has(k)) { o.status = 'dup'; o.msg = 'Trùng trong các file đã chọn'; }
       seen.add(k);
-      if (st && /(thay the|dieu chinh)/.test(st)) o.msg = inv.status;
-      if (inv.rel) o.msg = (inv.rel.type === 1 ? 'Thay thế' : 'Điều chỉnh') + ` HĐ ${inv.rel.series} số ${inv.rel.number}` + (o.msg ? ' · ' + o.msg : '');
-      if (inv.source === 'excel' && /khong hop le|sai/.test(X.norm(inv.check))) o.msg = (o.msg ? o.msg + ' · ' : '') + inv.check;      // HĐ điều chỉnh/thay thế chỉ sửa thông tin (tên, địa chỉ, MST...), không có số tiền: không phát sinh bút toán
+      const by = replacedBy.get(pairKey(inv.seller.tax, inv.buyer.tax, o.series, inv.number));
+      if (by && o.status === 'new') { o.status = 'skip'; o.msg = `Đã bị thay thế bởi HĐ ${by.series} số ${by.number} (có trong file đã chọn): không ghi sổ HĐ này`; }
+      if (inv.rel) {
+        const r = inv.rel, orig = db.prepare("SELECT number FROM vouchers WHERE company_id=? AND type=? AND inv_tax=? AND COALESCE(inv_series,'')=? AND ltrim(invoice_no,'0')=?").get(cid, dir, other.tax, r.series, r.number)
+          || db.prepare("SELECT v.number FROM vouchers v JOIN partners p ON p.id=v.partner_id WHERE v.company_id=? AND v.type=? AND p.tax_code=? AND ltrim(v.invoice_no,'0')=? AND v.inv_series IS NULL").get(cid, dir, other.tax, r.number);
+        const inBatch = invoices.some(x => x !== inv && (x.form || '') + (x.symbol || '') === r.series && x.number === r.number && x.seller.tax === inv.seller.tax);
+        let note = orig ? `HĐ gốc đã ghi ở chứng từ ${orig.number}` : inBatch ? 'HĐ gốc có trong file đã chọn' : 'HĐ gốc chưa có trên phần mềm';
+        if (o.kind === 'replace' && orig && o.status === 'new') note += ': sau khi ghi HĐ thay thế, cần xóa chứng từ ' + orig.number + ' để không ghi trùng';
+        o.relText = `${o.kind === 'replace' ? 'Thay thế cho' : 'Điều chỉnh cho'} HĐ ${r.series} số ${r.number}${r.date ? ' ngày ' + r.date.split('-').reverse().join('/') : ''}`;
+        o.msg = o.msg ? note + ' · ' + o.msg : note;
+      } else if (o.kind !== 'new') o.relText = (o.kind === 'replace' ? 'Hóa đơn thay thế' : 'Hóa đơn điều chỉnh') + ' (file Excel không ghi HĐ gốc, xem trên cổng hóa đơn)';
+      if (inv.source === 'excel' && /khong hop le|sai/.test(X.norm(inv.check))) o.msg = (o.msg ? o.msg + ' · ' : '') + inv.check;
+      // HĐ điều chỉnh/thay thế chỉ sửa thông tin (tên, địa chỉ, MST...), không có số tiền: không phát sinh bút toán
       if (o.status === 'new' && isZeroInv(inv)) { o.status = 'skip'; o.msg = (o.msg ? o.msg + ' · ' : '') + 'Không có số tiền (điều chỉnh thông tin): không cần ghi sổ'; }
     }
     if (['new'].includes(o.status)) for (const l of inv.lines) {
