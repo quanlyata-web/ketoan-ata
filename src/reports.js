@@ -1,7 +1,7 @@
 'use strict';
 require('./aging'); // tạo cột hạn thanh toán
 const { db } = require('./db');
-const { CP_GROUPS } = require('./charts');
+const { CP_GROUPS, cpBase } = require('./charts');
 const { recalcCosts } = require('./posting');
 
 const OPEN_DATE = '1900-01-01';
@@ -15,6 +15,9 @@ class Ctx {
     this.company = db.prepare('SELECT * FROM companies WHERE id=?').get(companyId);
     this.rows = db.prepare(`SELECT j.*, v.number vnumber, v.type vtype, v.date vdate, v.due_date vdue FROM journal j LEFT JOIN vouchers v ON v.id=j.voucher_id
       WHERE j.company_id=? ORDER BY j.date, j.voucher_id, j.id`).all(companyId);
+    // nhóm chi phí chi tiết (vd "e.5") cộng vào nhóm S2b gốc; giữ mã chi tiết ở cp_sub
+    this.cpSub = Object.fromEntries(db.prepare('SELECT * FROM cp_subgroups WHERE company_id=?').all(companyId).map(g => [g.parent + '.' + g.id, g.name]));
+    for (const r of this.rows) if (r.cp_group && r.cp_group.includes('.')) { r.cp_sub = r.cp_group; r.cp_group = cpBase(r.cp_group); }
     this.accounts = db.prepare('SELECT * FROM accounts WHERE company_id=? ORDER BY code').all(companyId);
     this.accName = Object.fromEntries(this.accounts.map(a => [a.code, a.name]));
     this.partners = Object.fromEntries(db.prepare('SELECT * FROM partners WHERE company_id=?').all(companyId).map(p => [p.id, p]));
@@ -257,9 +260,14 @@ function S2b(c, from, to) {
   for (const r of rows) {
     if (!sw(r.debit, ['632', '635', '642', '811'])) continue;
     const k = r.cp_group && CP_GROUPS[r.cp_group] ? r.cp_group : (r.debit === '632' ? 'a' : 'e');
-    cp.find(x => x.key === k).rows.push({ ...c.ref(r), dien_giai: r.description, so_tien: r.amount });
+    cp.find(x => x.key === k).rows.push({ ...c.ref(r), dien_giai: r.description, so_tien: r.amount, nhom: r.cp_sub && c.cpSub[r.cp_sub] && cpBase(r.cp_sub) === k ? c.cpSub[r.cp_sub] : null });
   }
-  cp.forEach(g => g.total = g.rows.reduce((s, x) => s + x.so_tien, 0));
+  cp.forEach(g => {
+    g.total = g.rows.reduce((s, x) => s + x.so_tien, 0);
+    // "Trong đó" theo nhóm chi tiết người dùng tự thêm (chỉ để theo dõi, không đổi số liệu mẫu S2b)
+    const m = {}; for (const x of g.rows) if (x.nhom) m[x.nhom] = (m[x.nhom] || 0) + x.so_tien;
+    g.subs = Object.entries(m).map(([name, total]) => ({ name, total }));
+  });
   const p = pnl(c, from, to);
   return { thu_nhap: thu, tong_thu_nhap: thu.reduce((s, x) => s + x.so_tien, 0), thue_gtgt_truc_tiep: r0(p.vat), chi_phi: cp, tong_chi_phi: cp.reduce((s, g) => s + g.total, 0), loi_nhuan: r0(p.profit), thue_tndn: citBlock(c, from, to) };
 }
