@@ -78,7 +78,8 @@ function fromXml(xml, fname) {
       currency: txt(tc, 'DVTTe') || 'VND', fx: num(txt(tc, 'TGia')) || 1,
       seller: party(kid(nd, 'NBan')), buyer: party(kid(nd, 'NMua')), lines,
       total: num(txt(tt, 'TgTCThue')) || lines.reduce((s, l) => s + l.amount, 0), vat: vat || lines.reduce((s, l) => s + l.vat_amount, 0), pay: num(txt(tt, 'TgTTTBSo')),
-      rel: rel ? { type: +txt(rel, 'TCHDon'), series: txt(rel, 'KHMSHDCLQuan') + txt(rel, 'KHHDCLQuan'), number: txt(rel, 'SHDCLQuan') } : null,
+      // TTHDLQuan: TCHDon 1 = thay thế, 2 = điều chỉnh (QĐ 1510/QĐ-TCT; Điều 19 NĐ 123/2020 sửa bởi NĐ 70/2025)
+      rel: rel ? { type: +txt(rel, 'TCHDon'), series: txt(rel, 'KHMSHDCLQuan') + txt(rel, 'KHHDCLQuan'), number: txt(rel, 'SHDCLQuan').replace(/^0+(?=\d)/, ''), date: X.toDate(txt(rel, 'NLHDCLQuan')) } : null,
     });
   }
   return list;
@@ -128,21 +129,73 @@ function fromExcel(buf, fname) {
   return out;
 }
 
+// Giải mã nội dung file văn bản: UTF-8 (có/không BOM) hoặc UTF-16
+function decodeText(buf) {
+  if (buf[0] === 0xff && buf[1] === 0xfe) return buf.slice(2).toString('utf16le');
+  if (buf[0] === 0xfe && buf[1] === 0xff) { const b = Buffer.from(buf.slice(2)); b.swap16(); return b.toString('utf16le'); }
+  if (buf.length > 3 && buf[0] === 0x3c && buf[1] === 0) return buf.toString('utf16le');
+  return buf.toString('utf8');
+}
+const isZip = buf => buf.length > 4 && buf.readUInt32LE(0) === 0x04034b50;
+const looksXml = s => /^\s*(\ufeff)?\s*</.test(s);
+
+// Đọc hóa đơn từ một chuỗi XML; nếu không thấy thẻ HDon thì thử XML hóa đơn bị nhúng dạng escape (&lt;HDon&gt;) hoặc base64
+function fromXmlAny(str, fname) {
+  let list = fromXml(str, fname);
+  if (list.length) return list;
+  if (/&lt;(\w+:)?HDon[\s&]/.test(str)) { list = fromXml(X.unesc(str), fname); if (list.length) return list; }
+  for (const m of str.matchAll(/>\s*([A-Za-z0-9+/=\r\n]{200,})\s*</g)) {
+    try { const t = decodeText(Buffer.from(m[1].replace(/\s+/g, ''), 'base64')); if (/<(\w+:)?HDon[\s>]/.test(t)) { list = fromXml(t, fname); if (list.length) return list; } } catch { }
+  }
+  return [];
+}
+
+// Một file (hoặc một mục trong zip): nhận .xml, .zip (kể cả zip lồng trong zip), .xlsx; mục không rõ đuôi thì nhận theo nội dung
+function readOne(buf, name, out, seen, depth) {
+  const n = name.toLowerCase();
+  if (isZip(buf) && !n.endsWith('.xlsx')) {
+    if (depth > 3) return;
+    const z = X.unzip(buf);
+    for (const [k, get] of Object.entries(z)) {
+      if (k.endsWith('/') || /(^|\/)(__MACOSX|\.)/.test(k)) continue;
+      const kl = k.toLowerCase();
+      if (kl.endsWith('.pdf')) out.pdf.push(k);
+      if (!/\.(xml|zip|xlsx|txt|inv)$/.test(kl) && /\.(html?|js|css|pdf|png|jpe?g|gif|json|sig|p7s)$/.test(kl)) continue;
+      seen.push(k);
+      try { readOne(get(), name + '/' + k, out, seen, depth + 1); } catch (e) { out.err.push(k + ': ' + e.message); }
+    }
+    return;
+  }
+  if (n.endsWith('.xlsx')) { out.list.push(...fromExcel(buf, name)); return; }
+  const s = decodeText(buf);
+  if (n.endsWith('.xml') || looksXml(s)) out.list.push(...fromXmlAny(s, name));
+}
+
 // files: [{ name, data(base64) }]
 function parseFiles(files) {
   const out = [], bad = [];
   for (const f of files) {
     const buf = Buffer.from(String(f.data).replace(/^data:[^,]*,/, ''), 'base64'), n = String(f.name || '').toLowerCase();
     try {
-      if (n.endsWith('.xml')) out.push(...fromXml(buf.toString('utf8'), f.name));
-      else if (n.endsWith('.zip')) { const z = X.unzip(buf); for (const [k, get] of Object.entries(z)) if (k.toLowerCase().endsWith('.xml')) out.push(...fromXml(get().toString('utf8'), f.name + '/' + k)); }
-      else if (n.endsWith('.xlsx')) out.push(...fromExcel(buf, f.name));
-      else bad.push({ file: f.name, msg: 'Chỉ nhận file .xml, .zip hoặc .xlsx' });
+      if (n.endsWith('.pdf')) { bad.push({ file: f.name, msg: 'Hóa đơn PDF chỉ là bản thể hiện, phần mềm không đọc được số liệu. Anh/chị tải file XML của hóa đơn rồi nhập lại.' }); continue; }
+      if (!/\.(xml|zip|xlsx)$/.test(n)) { bad.push({ file: f.name, msg: 'Chỉ nhận file .xml, .zip hoặc .xlsx' }); continue; }
+      if (!buf.length) { bad.push({ file: f.name, msg: 'File rỗng (0 byte). Anh/chị tải lại file từ cổng hóa đơn.' }); continue; }
+      if (n.endsWith('.zip') && !isZip(buf)) { bad.push({ file: f.name, msg: 'File không phải file nén .zip hợp lệ (có thể tải về bị lỗi, hoặc là file .rar/.7z đổi đuôi). Anh/chị giải nén rồi chọn các file .xml bên trong.' }); continue; }
+      const r = { list: [], err: [], pdf: [] }, seen = [];
+      readOne(buf, f.name, r, seen, 0);
+      out.push(...r.list);
+      if (!r.list.length && r.pdf.length && !seen.length) bad.push({ file: f.name, msg: `File nén chỉ có hóa đơn PDF (${r.pdf.slice(0, 5).join(', ')}${r.pdf.length > 5 ? ', …' : ''}). Hóa đơn PDF chỉ là bản thể hiện để xem/in, phần mềm không đọc được số liệu. Anh/chị tải file XML hóa đơn (trên hoadondientu.gdt.gov.vn: chọn hóa đơn > "Tải XML"; hoặc trên cổng của nhà cung cấp hóa đơn) rồi nhập lại.` });
+      else if (!r.list.length) bad.push({ file: f.name, msg: 'Không tìm thấy hóa đơn điện tử nào trong file'
+        + (n.endsWith('.zip') ? (seen.length ? ` (trong file nén có: ${seen.slice(0, 8).join(', ')}${seen.length > 8 ? ', …' : ''})` : ' (file nén không có file nào bên trong)') : '')
+        + (r.err.length ? '. Lỗi: ' + r.err.slice(0, 3).join('; ') : '')
+        + '. File XML hóa đơn hợp lệ phải có thẻ <HDon> theo Quyết định 1510/QĐ-TCT.' });
+      else if (r.err.length) bad.push({ file: f.name, msg: 'Một số mục trong file nén không đọc được: ' + r.err.slice(0, 3).join('; ') });
     } catch (e) { bad.push({ file: f.name, msg: e.message }); }
   }
   return { invoices: out, bad };
 }
 
+const isZeroInv = inv => !Math.round(inv.total || 0) && !Math.round(inv.vat || 0) && !inv.lines.some(l => Math.round(l.amount || 0) || Math.round(l.vat_amount || 0) || l.qty);
 const dirOf = (c, inv) => { const t = cleanTax(c.tax_code); if (t && inv.seller.tax === t) return 'BAN'; if (t && inv.buyer.tax === t) return 'MUA'; return null; };
 const keyOf = (dir, inv, l) => `${dir}|${dir === 'BAN' ? '' : inv.seller.tax}|${l.summary ? '*' : normName(l.name)}`;
 
@@ -156,10 +209,16 @@ function analyze(company, files, forceDir) {
   const cid = company.id, M = mapFor(company.regime), { invoices, bad } = parseFiles(files);
   const items = db.prepare('SELECT * FROM items WHERE company_id=?').all(cid);
   const groups = new Map(), seen = new Set();
+  // HĐ gốc bị thay thế bởi một HĐ khác trong cùng lô file: không ghi sổ HĐ gốc
+  const pairKey = (a, b, series, no) => `${a}|${b}|${series}|${String(no).replace(/^0+(?=\d)/, '')}`, replacedBy = new Map();
+  for (const inv of invoices) if (inv.rel && inv.rel.type === 1) replacedBy.set(pairKey(inv.seller.tax, inv.buyer.tax, inv.rel.series, inv.rel.number), { series: (inv.form || '') + (inv.symbol || ''), number: inv.number });
   const res = invoices.map((inv, i) => {
     const dir = dirOf(company, inv) || forceDir || null;
     const o = { i, dir, file: inv.file, source: inv.source, series: (inv.form || '') + (inv.symbol || ''), number: inv.number, date: inv.date, seller: inv.seller, buyer: inv.buyer, total: inv.total, vat: inv.vat, pay: inv.pay, currency: inv.currency, rel: inv.rel, nlines: inv.lines.length, status: 'new', msg: '' };
     const other = dir === 'BAN' ? inv.buyer : inv.seller;
+    // Loại hóa đơn: Mới / Điều chỉnh / Thay thế
+    const stn = X.norm(inv.status || '');
+    o.kind = inv.rel ? (inv.rel.type === 1 ? 'replace' : 'adjust') : /dieu chinh/.test(stn) && !/bi dieu chinh/.test(stn) ? 'adjust' : /thay the/.test(stn) && !/bi thay the/.test(stn) ? 'replace' : 'new';
     o.partner = other;
     const st = X.norm(inv.status || '');
     if (!dir) { o.status = 'error'; o.msg = `MST DN (${company.tax_code || 'chưa khai'}) không trùng MST người bán hay người mua`; }
@@ -176,9 +235,20 @@ function analyze(company, files, forceDir) {
       if (dup) { o.status = 'dup'; o.msg = 'Đã có chứng từ ' + dup.number; }
       else if (seen.has(k)) { o.status = 'dup'; o.msg = 'Trùng trong các file đã chọn'; }
       seen.add(k);
-      if (st && /(thay the|dieu chinh)/.test(st)) o.msg = inv.status;
-      if (inv.rel) o.msg = (inv.rel.type === 1 ? 'Thay thế' : 'Điều chỉnh') + ` HĐ ${inv.rel.series} số ${inv.rel.number}` + (o.msg ? ' · ' + o.msg : '');
+      const by = replacedBy.get(pairKey(inv.seller.tax, inv.buyer.tax, o.series, inv.number));
+      if (by && o.status === 'new') { o.status = 'skip'; o.msg = `Đã bị thay thế bởi HĐ ${by.series} số ${by.number} (có trong file đã chọn): không ghi sổ HĐ này`; }
+      if (inv.rel) {
+        const r = inv.rel, orig = db.prepare("SELECT number FROM vouchers WHERE company_id=? AND type=? AND inv_tax=? AND COALESCE(inv_series,'')=? AND ltrim(invoice_no,'0')=?").get(cid, dir, other.tax, r.series, r.number)
+          || db.prepare("SELECT v.number FROM vouchers v JOIN partners p ON p.id=v.partner_id WHERE v.company_id=? AND v.type=? AND p.tax_code=? AND ltrim(v.invoice_no,'0')=? AND v.inv_series IS NULL").get(cid, dir, other.tax, r.number);
+        const inBatch = invoices.some(x => x !== inv && (x.form || '') + (x.symbol || '') === r.series && x.number === r.number && x.seller.tax === inv.seller.tax);
+        let note = orig ? `HĐ gốc đã ghi ở chứng từ ${orig.number}` : inBatch ? 'HĐ gốc có trong file đã chọn' : 'HĐ gốc chưa có trên phần mềm';
+        if (o.kind === 'replace' && orig && o.status === 'new') note += ': sau khi ghi HĐ thay thế, cần xóa chứng từ ' + orig.number + ' để không ghi trùng';
+        o.relText = `${o.kind === 'replace' ? 'Thay thế cho' : 'Điều chỉnh cho'} HĐ ${r.series} số ${r.number}${r.date ? ' ngày ' + r.date.split('-').reverse().join('/') : ''}`;
+        o.msg = o.msg ? note + ' · ' + o.msg : note;
+      } else if (o.kind !== 'new') o.relText = (o.kind === 'replace' ? 'Hóa đơn thay thế' : 'Hóa đơn điều chỉnh') + ' (file Excel không ghi HĐ gốc, xem trên cổng hóa đơn)';
       if (inv.source === 'excel' && /khong hop le|sai/.test(X.norm(inv.check))) o.msg = (o.msg ? o.msg + ' · ' : '') + inv.check;
+      // HĐ điều chỉnh/thay thế chỉ sửa thông tin (tên, địa chỉ, MST...), không có số tiền: không phát sinh bút toán
+      if (o.status === 'new' && isZeroInv(inv)) { o.status = 'skip'; o.msg = (o.msg ? o.msg + ' · ' : '') + 'Không có số tiền (điều chỉnh thông tin): không cần ghi sổ'; }
     }
     if (['new'].includes(o.status)) for (const l of inv.lines) {
       const key = keyOf(dir, inv, l);
@@ -204,7 +274,7 @@ function analyze(company, files, forceDir) {
 function apply(company, userId, files, { selected = [], maps = {}, forceDir = null, payment = {} }) {
   const cid = company.id, M = mapFor(company.regime), A = analyze(company, files, forceDir);
   const { invoices } = parseFiles(files);
-  const sel = new Set(selected.map(Number)), created = [];
+  const sel = new Set(selected.map(Number)), created = [], skipped = [];
   const lines = db.prepare('SELECT * FROM business_lines WHERE company_id=? ORDER BY id').all(cid);
   tx(() => {
     const itemCache = new Map();
@@ -233,6 +303,7 @@ function apply(company, userId, files, { selected = [], maps = {}, forceDir = nu
     for (const o of A.invoices) {
       if (!sel.has(o.i) || o.status !== 'new') continue;
       const inv = invoices[o.i], dir = o.dir;
+      if (isZeroInv(inv)) { skipped.push(`${o.series} số ${o.number}`); continue; }
       const vlines = [];
       for (const l of inv.lines) {
         const key = keyOf(dir, inv, l), g = A.groups.find(x => x.key === key), mp = { ...(g?.sug || {}), ...(maps[key] || {}) };
@@ -255,14 +326,18 @@ function apply(company, userId, files, { selected = [], maps = {}, forceDir = nu
       }
       const partner_id = partnerFor(dir, o.partner);
       const pay = payment[o.i] || payment.all || null;
-      const vid = P.saveVoucher(company, userId, { type: dir, date: inv.date, description: `${dir === 'BAN' ? 'Bán hàng' : 'Mua hàng'} theo HĐ ${o.series} số ${o.number} – ${o.partner.name}`.slice(0, 250),
-        partner_id, cash_account_id: pay ? +pay : null, invoice_no: o.number, invoice_date: inv.date, has_invoice: true, lines: vlines });
+      // HĐ điều chỉnh giảm có thể ghi số lượng âm: không ghi nhập/xuất kho, chỉ ghi giảm doanh thu/chi phí và thuế
+      for (const v of vlines) if (v.qty < 0) v.qty = 0;
+      let vid;
+      try { vid = P.saveVoucher(company, userId, { type: dir, date: inv.date, description: `${dir === 'BAN' ? 'Bán hàng' : 'Mua hàng'} theo HĐ ${o.series} số ${o.number} – ${o.partner.name}`.slice(0, 250),
+        partner_id, cash_account_id: pay ? +pay : null, invoice_no: o.number, invoice_date: inv.date, has_invoice: true, lines: vlines }); }
+      catch (e) { throw new Error(`HĐ ${o.series} số ${o.number}: ${e.message}. Chưa ghi hóa đơn nào, anh/chị bỏ chọn hóa đơn này rồi ghi lại.`); }
       db.prepare('UPDATE vouchers SET inv_series=?, inv_tax=?, inv_source=? WHERE id=?').run(o.series, o.partner.tax || null, inv.source, vid);
       created.push(vid);
     }
   });
   if (created.length) P.recalcCosts(cid);
-  return { created: created.length, ids: created };
+  return { created: created.length, ids: created, skipped };
 }
 
 module.exports = { analyze, apply, parseFiles, fromXml, fromExcel };

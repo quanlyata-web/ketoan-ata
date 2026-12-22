@@ -721,6 +721,7 @@ on(/^\/nhaphd\/(BAN|MUA)$/, async (T) => {
       if (sg.mode === 'asset') return `<input data-g="${k}" data-f="account" list="dlacc" value="${esc(sg.account || '2111')}" style="width:80px" title="2111 TSCĐ hữu hình, 242 CCDC / chi phí trả trước"><input data-g="${k}" data-f="months" value="${esc(sg.months || '')}" placeholder="số tháng" style="width:80px">`;
       return `${tt58 ? '' : `<input data-g="${k}" data-f="account" list="dlacc" value="${esc(sg.account || m.map.admin_exp)}" style="width:80px">`}<select data-g="${k}" data-f="cp_group" title="Nhóm chi phí S2b">${opts(Object.entries(m.cp_groups).map(([a, b]) => ({ a, b: cpLabel(a, b) })), 'a', 'b', sg.cp_group, '— Nhóm CP —')}</select>`;
     };
+    const KD = { new: '<span class="tag req">Mới</span>', adjust: '<span class="tag" style="background:#fff4e0;color:#b45309">Điều chỉnh</span>', replace: '<span class="tag" style="background:#e8f0fe;color:#1d4ed8">Thay thế</span>' };
     const ST = { new: '<span class="tag req">Mới</span>', dup: '<span class="tag">Đã có</span>', skip: '<span class="tag warn">Bỏ qua</span>', error: '<span class="tag warn">Lỗi</span>' };
     const nNew = A.invoices.filter(i => i.status === 'new').length;
     $('#hres').innerHTML = `<datalist id="dlacc">${leafAccounts().map(a => `<option value="${a.code}">${esc(a.name)}</option>`).join('')}</datalist>
@@ -730,7 +731,7 @@ on(/^\/nhaphd\/(BAN|MUA)$/, async (T) => {
       ${A.groups.map(g => `<tr>${T === 'MUA' ? `<td style="padding:6px 8px">${esc(g.partner)}<br><small class="mut">${esc(g.tax)}</small></td>` : ''}<td style="padding:6px 8px">${esc(g.name)}${g.sug.learned ? ' <span class="tag">đã nhớ</span>' : ''}</td><td style="padding:6px 8px">${esc(g.unit || '')}</td><td class="n">${g.count}</td><td class="n">${fmt(g.amount)}</td><td><select data-g="${esc(g.key)}" data-f="mode">${modeOpts(g)}</select></td><td style="white-space:nowrap">${detail(g)}</td></tr>`).join('')}</table></div>` : ''}
       <div class="card"><h2 style="margin-top:0">${A.groups.length ? '2. ' : ''}Hóa đơn trong file (${A.invoices.length}, mới ${nNew})</h2>
       <table><tr><th><input type="checkbox" id="hall" checked></th><th>Ngày</th><th>Ký hiệu</th><th>Số HĐ</th><th>${T === 'BAN' ? 'Người mua' : 'Người bán'}</th><th class="n">Tiền hàng</th><th class="n">Thuế GTGT</th><th>Tình trạng</th></tr>
-      ${A.invoices.map(o => `<tr><td>${o.status === 'new' ? `<input type="checkbox" data-sel="${o.i}" checked>` : ''}</td><td class="c">${dvn(o.date)}</td><td>${esc(o.series)}</td><td>${esc(o.number)}</td><td>${esc(o.partner?.name || '')}<br><small class="mut">${esc(o.partner?.tax || '')}</small></td><td class="n">${fmt(o.total)}</td><td class="n">${fmt(o.vat)}</td><td>${ST[o.status]}${o.dir && o.dir !== T ? ` <span class="tag">${o.dir === 'BAN' ? 'Bán ra' : 'Mua vào'}</span>` : ''}${o.msg ? `<br><small class="mut">${esc(o.msg)}</small>` : ''}</td></tr>`).join('')}</table>
+      ${A.invoices.map(o => `<tr><td>${o.status === 'new' ? `<input type="checkbox" data-sel="${o.i}" checked>` : ''}</td><td class="c">${dvn(o.date)}</td><td>${esc(o.series)}</td><td>${esc(o.number)}</td><td>${esc(o.partner?.name || '')}<br><small class="mut">${esc(o.partner?.tax || '')}</small></td><td class="n">${fmt(o.total)}</td><td class="n">${fmt(o.vat)}</td><td>${o.status === 'new' ? KD[o.kind || 'new'] : ST[o.status]}${o.status !== 'new' && o.kind && o.kind !== 'new' ? ' ' + KD[o.kind] : ''}${o.dir && o.dir !== T ? ` <span class="tag">${o.dir === 'BAN' ? 'Bán ra' : 'Mua vào'}</span>` : ''}${o.relText ? `<br><b style="font-size:12px">${esc(o.relText)}</b>` : ''}${o.msg ? `<br><small class="mut">${esc(o.msg)}</small>` : ''}</td></tr>`).join('')}</table>
       ${nNew ? `<button class="pri" id="hok" style="margin-top:12px">Ghi chứng từ cho các hóa đơn đã chọn</button>` : ''}</div>`;
     $$('[data-g]').forEach(el => el.onchange = () => {
       const g = A.groups.find(x => x.key === el.dataset.g), f = el.dataset.f;
@@ -748,7 +749,7 @@ on(/^\/nhaphd\/(BAN|MUA)$/, async (T) => {
       try {
         const maps = Object.fromEntries(A.groups.map(g => [g.key, g.sug]));
         const r = await api('POST', C('/import/einvoice'), { files, apply: true, selected, maps, dir: T, payment: $('#hpay').value ? { all: $('#hpay').value } : {} });
-        toast(`Đã ghi ${r.created} chứng từ`); await loadMeta(); location.hash = '#/hachtoan/' + tab;
+        toast(`Đã ghi ${r.created} chứng từ` + (r.skipped?.length ? `; bỏ qua ${r.skipped.length} HĐ không có số tiền (${r.skipped.join(', ')})` : '')); await loadMeta(); location.hash = '#/hachtoan/' + tab;
       } catch (e) { toast(e.message, true); $('#hok').disabled = false; }
     };
   };
