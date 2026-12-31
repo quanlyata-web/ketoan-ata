@@ -114,6 +114,11 @@ CREATE TABLE IF NOT EXISTS dep_entries (
   id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL, asset_id INTEGER NOT NULL REFERENCES assets(id) ON DELETE CASCADE,
   period TEXT NOT NULL, amount REAL NOT NULL, voucher_id INTEGER REFERENCES vouchers(id) ON DELETE CASCADE
 );`);
+// Nhóm chi phí chi tiết do nhân viên tự thêm, thuộc 1 trong 6 nhóm S2b (a, b, c, d, đ, e)
+db.exec(`CREATE TABLE IF NOT EXISTS cp_subgroups (
+  id INTEGER PRIMARY KEY, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  parent TEXT NOT NULL, name TEXT NOT NULL
+);`);
 function addCol(table, col, type) {
   if (!db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${type}`);
 }
@@ -128,6 +133,8 @@ addCol('users', 'reg_ip', 'TEXT');
 addCol('users', 'reviewed_by', 'INTEGER');
 addCol('users', 'reviewed_at', 'TEXT');
 addCol('users', 'review_note', 'TEXT');
+// Quyền riêng: nhân viên được tự tạo doanh nghiệp mới (tự thành Quản lý DN đó; chỉ quản trị xóa được DN)
+addCol('users', 'can_create_company', 'INTEGER DEFAULT 0');
 addCol('audit_log', 'ip', 'TEXT');
 for (const c of ['voucher_id', 'line_no', 'line_id']) addCol('assets', c, 'INTEGER');
 // dữ liệu cũ: chép đối tượng chung sang vế phù hợp

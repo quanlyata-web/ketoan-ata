@@ -26,8 +26,9 @@ const ARTICLES = [
 - Ba quyền: "Quản lý" (sửa thông tin DN, khóa sổ, kết chuyển, xem nhật ký), "Kế toán" (lập, sửa chứng từ), "Chỉ xem" (không sửa được gì).
 - Không thấy DN cần làm: anh/chị chưa được giao DN đó. Báo quản trị vào "Quản trị DN, người dùng" để phân quyền.` },
   { id: 'taodn', group: 'Bắt đầu', title: 'Tạo doanh nghiệp mới và chọn chế độ kế toán', link: '/admin',
-    keys: 'tạo doanh nghiệp mới thêm khách hàng mới chế độ kế toán tt58 tt133 tt99 tt200 tt24 hộ kinh doanh nhóm thuế khấu trừ trực tiếp ngày bắt đầu',
-    body: `- Chỉ quản trị hệ thống làm được: vào "Quản trị DN, người dùng" > "Thêm doanh nghiệp".
+    keys: 'tạo doanh nghiệp mới thêm doanh nghiệp mới thêm khách hàng mới cơ sở dữ liệu được tạo dn mới trùng mã số thuế chế độ kế toán tt58 tt133 tt99 tt200 tt24 hộ kinh doanh nhóm thuế khấu trừ trực tiếp ngày bắt đầu',
+    body: `- Quản trị: vào "Quản trị DN, người dùng" > "Thêm doanh nghiệp".
+- Nhân viên được quản trị cấp quyền "Được tạo DN mới": vào menu "Thêm doanh nghiệp mới". Người tạo tự có quyền Quản lý và là nhân viên phụ trách DN đó. Phần mềm chặn tạo trùng mã số thuế với DN đã có: nếu báo trùng, liên hệ quản trị để được giao DN. Chỉ quản trị xóa được DN.
 - Nhập tên, mã số thuế, địa chỉ, người đại diện, kế toán trưởng.
 - Chọn chế độ kế toán:
   - TT58/2026 cho DN siêu nhỏ (không dùng tài khoản kế toán, ghi sổ S1–S4). Chọn thêm nhóm 1–4 theo phương pháp tính thuế GTGT (tỷ lệ % hay khấu trừ) và TNDN (tỷ lệ % doanh thu hay thu nhập tính thuế).
@@ -60,6 +61,12 @@ const ARTICLES = [
     body: `- Vào "Danh mục" > "Quỹ tiền, ngân hàng" > "+ Thêm mới". Chọn loại "Tiền mặt" hoặc "Ngân hàng", nhập tên, số tài khoản.
 - Phải khai tài khoản ngân hàng trước khi nhập sao kê.
 - Số dư tiền đầu kỳ nhập ở "Số dư đầu kỳ" mục 1.` },
+  { id: 'nhomchiphi', group: 'Danh mục', title: 'Thêm nhóm chi phí chi tiết (phí ngân hàng, xăng xe, tiếp khách...)', link: '/cat/cp_subgroups',
+    keys: 'nhóm chi phí chi tiết thêm nhóm chi phí s2b phí ngân hàng xăng xe tiếp khách theo dõi chi phí trong đó',
+    body: `- Vào "Danh mục" > "Nhóm chi phí" > "+ Thêm mới". Quyền Kế toán hoặc Quản lý làm được, mỗi DN có danh mục riêng.
+- Chọn "Thuộc nhóm (mẫu S2b)" là 1 trong 6 nhóm chi phí theo sổ S2b-DNSN (TT 58/2026/TT-BTC), nhập tên nhóm chi tiết (ví dụ: Phí ngân hàng, Xăng xe, Tiếp khách).
+- Khi lập chứng từ, chọn nhóm chi tiết ở cột "Nhóm chi phí (S2b)". Trên sổ S2b, BCTC, tờ khai số liệu vẫn cộng vào nhóm gốc; sổ S2b hiện thêm dòng "Trong đó" theo nhóm chi tiết.
+- Nhóm đã dùng trên chứng từ thì không xóa, không đổi nhóm gốc được, chỉ sửa tên.` },
   { id: 'nhapexcel', group: 'Danh mục', title: 'Nhập danh mục, số dư đầu kỳ từ Excel (chuyển từ MISA)', link: '/cat/partners',
     keys: 'nhập excel import file mẫu chuyển dữ liệu misa danh mục số dư hàng loạt',
     body: `- Ở "Khách hàng, NCC", "Hàng hóa, dịch vụ" hoặc "Số dư đầu kỳ", bấm "Nhập từ Excel" / "Nhập số dư từ Excel".
@@ -115,11 +122,12 @@ const ARTICLES = [
 - Đính kèm: mở chứng từ đã lưu, ở khung "Chứng từ gốc đính kèm" chọn file hoặc kéo thả (PDF, ảnh, XML, Excel, Word... tối đa 10MB mỗi file). Dòng chứng từ có file hiện biểu tượng 📎.` },
   { id: 'nhaphddt', group: 'Chứng từ', title: 'Nhập hóa đơn điện tử từ file XML, Excel', link: '/nhaphd/MUA',
     keys: 'nhập hóa đơn điện tử xml zip tải từ cổng hoadondientu.gdt.gov.vn hàng loạt import hóa đơn đã nhớ trùng',
-    body: `- Vào "Hóa đơn BR" hoặc "Hóa đơn MV", bấm "Nhập hóa đơn điện tử".
+    body: `- Tải file từ cổng: đăng nhập hoadondientu.gdt.gov.vn bằng tài khoản của DN > Tra cứu > Tra cứu hóa đơn > thẻ bán ra hoặc mua vào; chọn ngày lập trong tháng; với từng mục kết quả kiểm tra (đã cấp mã, không mã, máy tính tiền) bấm Tìm kiếm > Xuất Excel. Cần chi tiết hàng hóa để theo dõi kho thì tải thêm XML từng hóa đơn (file .zip, không cần giải nén).
+- Trong phần mềm: vào "Hóa đơn BR" hoặc "Hóa đơn MV", bấm "Nhập hóa đơn điện tử".
 - Chọn một hoặc nhiều file XML (hoặc file .zip chứa nhiều XML) tải từ hoadondientu.gdt.gov.vn hay email người bán. Cũng nhận file Excel danh sách hóa đơn xuất từ cổng, nhưng file này chỉ có số tổng, không có chi tiết hàng: nên dùng XML khi cần theo dõi kho.
 - Chọn "Thanh toán" (ghi nợ hoặc đã trả/thu bằng quỹ nào).
 - Bảng 1 "Cách hạch toán từng mặt hàng": chọn mã hàng hoặc tài khoản cho từng mặt hàng. Dòng có nhãn "đã nhớ" lấy theo lần nhập trước; lựa chọn hôm nay được nhớ cho lần sau.
-- Bảng 2 "Hóa đơn trong file": hóa đơn đã có trong phần mềm được đánh dấu trùng và không ghi lại. Tích chọn hóa đơn mới rồi bấm "Ghi chứng từ cho các hóa đơn đã chọn".
+- Bảng 2 "Hóa đơn trong file": mỗi hóa đơn có nhãn Mới, Điều chỉnh hoặc Thay thế; hóa đơn trùng, đã hủy, đã nhập trước đó được tự bỏ qua, không ghi lại. Tích chọn hóa đơn mới rồi bấm "Ghi chứng từ cho các hóa đơn đã chọn".
 - Mỗi lần tải tối đa khoảng 18MB.` },
   { id: 'saoke', group: 'Chứng từ', title: 'Nhập sao kê ngân hàng', link: '/saoke',
     keys: 'sao kê ngân hàng internet banking vietcombank acb techcombank bidv vietinbank mb sacombank excel giao dịch ngân hàng',
@@ -221,10 +229,10 @@ const ARTICLES = [
 
   // ---------- Quản trị ----------
   { id: 'phanquyen', group: 'Quản trị', title: 'Thêm người dùng, phân quyền, khóa tài khoản', link: '/admin',
-    keys: 'thêm người dùng phân quyền nhân viên nghỉ việc khóa tài khoản giao doanh nghiệp quyền duyệt tài khoản nhật ký',
+    keys: 'thêm người dùng phân quyền được tạo dn mới cấp quyền tạo doanh nghiệp nhân viên nghỉ việc khóa tài khoản giao doanh nghiệp quyền duyệt tài khoản nhật ký',
     body: `- Vào "Quản trị DN, người dùng" (chỉ quản trị).
 - Thêm người dùng: nhập tên đăng nhập, họ tên, mật khẩu, bấm thêm. Hoặc để nhân viên tự đăng ký rồi duyệt ở "Duyệt tài khoản".
-- Bấm vào người dùng để: đặt lại mật khẩu, giao DN kèm quyền (Quản lý/Kế toán/Chỉ xem), bỏ tích ô hoạt động để khóa tài khoản khi nhân viên nghỉ, đặt lại 2FA.
+- Bấm vào người dùng để: đặt lại mật khẩu, giao DN kèm quyền (Quản lý/Kế toán/Chỉ xem), tích "Được tạo DN mới" để nhân viên tự tạo DN khách hàng mới, bỏ tích ô hoạt động để khóa tài khoản khi nhân viên nghỉ, đặt lại 2FA.
 - Nhật ký đăng nhập và thao tác (500 dòng gần nhất) ở cuối trang.` },
   { id: 'saoluu', group: 'Quản trị', title: 'Sao lưu dữ liệu, truy cập từ xa', link: '/settings',
     keys: 'sao lưu backup dữ liệu mất dữ liệu onedrive truy cập từ xa internet link phần mềm',
