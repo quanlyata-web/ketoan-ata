@@ -50,12 +50,12 @@ function shell(active, content) {
     <div class="grp">Tài sản</div>${L('/cat/assets', 'TSCĐ, CCDC, CP trả trước')}${L('/khauhao', 'Khấu hao, phân bổ')}
     <div class="grp">Sổ sách, báo cáo</div>${L('/reports', 'Sổ kế toán và BCTC')}${L('/ruasoat', 'Rà soát sai sót')}${L('/inphieu', 'In phiếu thu, chi, nhập, xuất')}${L('/xuatso', 'Xuất hàng loạt sổ, BCTC')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tokhai', 'Tờ khai thuế GTGT')}${m.company.regime === 'HKD' || m.company.regime === 'TT24' ? '' : L('/tndn', 'Thuế TNDN tạm tính, quyết toán')}
     <div class="grp">Hệ thống</div>${L('/settings', 'Thông tin DN, khóa sổ')}` : ''}
-    ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${!S.me.user.is_admin && S.me.user.can_create_company ? L('/taodn', 'Thêm doanh nghiệp mới') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Mật khẩu, bảo mật 2 lớp')}
+    ${S.me.user.is_admin ? L('/admin', 'Quản trị DN, người dùng') : ''}${!S.me.user.is_admin && S.me.user.can_create_company ? L('/taodn', 'Thêm doanh nghiệp mới') : ''}${S.me.user.can_approve ? L('/duyet', `Duyệt tài khoản${S.me.pending ? ` <span class="badge">${S.me.pending}</span>` : ''}`) : ''}${L('/password', 'Mật khẩu, bảo mật 2 lớp')}${L('/huongdan', 'Hướng dẫn sử dụng, hỏi đáp')}
   </nav><div class="side-mask" id="sidemask"></div><div><div class="top">
     <button id="menubtn" class="menubtn" aria-label="Mở menu">☰</button>
     <select id="cosel">${opts(S.me.companies, 'id', c => `${c.name}${c.tax_code ? ' – ' + c.tax_code : ''} (${c.regime})`, S.cid, S.me.companies.length ? undefined : '— Chưa có doanh nghiệp —')}</select>
     ${m ? `<span class="tag">${esc(m.regime.name)}${tt58 ? ' · Nhóm ' + m.company.tt58_group : ''}</span>${m.company.locked_until ? `<span class="tag warn">Khóa sổ đến ${dvn(m.company.locked_until)}</span>` : ''}<span class="tag">${{ quanly: 'Quản lý', ketoan: 'Kế toán', xem: 'Chỉ xem' }[m.role]}</span>` : ''}
-    <span class="sp"></span><span>${esc(S.me.user.full_name || S.me.user.username)}</span><button id="logout">Đăng xuất</button>
+    <span class="sp"></span><a class="btn help-btn" href="#/huongdan" title="Hỏi cách dùng phần mềm">? Hỏi đáp</a><span>${esc(S.me.user.full_name || S.me.user.username)}</span><button id="logout">Đăng xuất</button>
   </div><main class="main">${content}</main></div></div>`;
 }
 async function loadMeta() { S.meta = S.cid ? await api('GET', C('/meta')) : null; }
@@ -1333,6 +1333,63 @@ function twoFA() {
     } catch (e) { toast(e.message, true); }
   };
 }
+// ---------------- Hướng dẫn sử dụng, hỏi đáp ----------------
+const HD = { chat: [], open: null };
+// Định dạng câu trả lời: chỉ cho phép **đậm**, xuống dòng và link màn hình #/...
+const mdLite = t => esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|[\s(:])#(\/[a-z0-9_/]+)/gi, '$1<a href="#$2">mở màn hình</a>').replace(/\n/g, '<br>');
+on(/^\/huongdan$/, async () => {
+  const d = await api('GET', '/help');
+  const groups = [...new Set(d.articles.map(a => a.group))];
+  const artBox = (a, open) => `<details class="hd-art" ${open ? 'open' : ''}><summary>${esc(a.title)}</summary><div class="hd-body">${mdLite(a.body)}</div><a class="btn" href="#${a.link}">Mở màn hình này</a></details>`;
+  const art = a => artBox(a, HD.open === a.id).replace('<details class="hd-art"', `<details class="hd-art" id="hd-${a.id}"`);
+  const bubble = m => `<div class="hd-q">${esc(m.q)}</div><div class="hd-a">${m.pending ? '<span class="mut">Em đang tìm câu trả lời…</span>' : `${m.notice ? `<p class="tag warn">${esc(m.notice)}</p>` : ''}${m.a ? `<div>${mdLite(m.a)}</div>` : ''}
+    ${m.arts?.length ? (m.a ? `<div class="hd-sug"><span class="mut">Bài hướng dẫn liên quan:</span> ${m.arts.map(a => `<a href="#" data-art="${a.id}">${esc(a.title)}</a>`).join(' · ')}</div>` : `<div class="hd-sug"><p style="margin:0 0 6px">Em tìm được các bài hướng dẫn sau:</p>${m.arts.map((a, i) => artBox(a, i === 0)).join('')}</div>`) : ''}
+    ${!m.a && !m.arts?.length ? '<p style="margin:0">Em chưa tìm thấy hướng dẫn cho câu hỏi này. Anh/chị thử hỏi bằng từ khóa khác (ví dụ: "nhập hóa đơn", "khóa sổ", "tính lương") hoặc xem danh sách bài bên dưới.</p>' : ''}`}</div>`;
+  const drawChat = () => {
+    const el = $('#hd-chat');
+    el.innerHTML = HD.chat.length ? HD.chat.map(bubble).join('') : `<p class="mut" style="margin:0">Ví dụ: "Nhập hóa đơn mua vào từ file XML thế nào?", "Thu tiền khách hàng chuyển khoản nhập ở đâu?", "Sao không sửa được chứng từ tháng trước?"</p>`;
+    el.scrollTop = el.scrollHeight;
+    $$('[data-art]', el).forEach(x => x.onclick = e => { e.preventDefault(); HD.open = x.dataset.art; const t = $('#hd-' + x.dataset.art); if (t) { t.open = true; t.scrollIntoView({ behavior: 'smooth' }); } });
+  };
+  const st = d.status;
+  page('/huongdan', `<h1>Hướng dẫn sử dụng, hỏi đáp</h1>
+    <div class="card hd-box"><h2 style="margin-top:0">Anh/chị cần làm gì trên phần mềm?</h2>
+      <p class="mut" style="margin-top:0">${st.ai ? 'Gõ câu hỏi, trợ lý AI trả lời cách làm từng bước theo tài liệu hướng dẫn và chế độ kế toán của doanh nghiệp đang chọn.' : 'Gõ câu hỏi, phần mềm tìm bài hướng dẫn phù hợp nhất.'} ${HD.chat.length ? '<a href="#" id="hd-clr">Xóa hội thoại</a>' : ''}</p>
+      <div id="hd-chat" class="hd-chat"></div>
+      <div class="hd-ask"><textarea id="hd-q" rows="2" placeholder="Nhập câu hỏi… (Enter để gửi, Shift+Enter xuống dòng)"></textarea><button class="pri" id="hd-go">Hỏi</button></div></div>
+    <h2>Tất cả bài hướng dẫn (${d.articles.length})</h2><div class="toolbar"><div style="flex:1;max-width:420px"><input id="hd-f" placeholder="Lọc nhanh theo tên bài..."></div></div>
+    ${groups.map(g => `<div class="card hd-grp"><h2 style="margin-top:0">${esc(g)}</h2>${d.articles.filter(a => a.group === g).map(art).join('')}</div>`).join('')}
+    ${d.is_admin ? `<h2>Quản trị trợ lý AI</h2><div class="card" id="hd-adm"><p style="margin-top:0">Trạng thái: ${st.ai ? `<span class="tag req">Đang bật</span> mô hình ${esc(st.model)}, khóa ${esc(st.key_hint)}${st.from_env ? ' (lấy từ biến môi trường)' : ''}` : st.has_key ? `<span class="tag warn">Có khóa nhưng chưa chạy được</span> ${esc(st.sdk_error || '')}` : '<span class="tag warn">Chưa bật</span> đang trả lời bằng cách tìm bài hướng dẫn.'}</p>
+      <p class="mut">Bật trả lời bằng AI: tạo khóa API ở Claude Console (platform.claude.com, mục API Keys, nạp tiền trả trước), dán vào ô dưới, bấm "Lưu khóa". Khóa chỉ lưu trên máy chủ, không hiện lại. Chi phí tính theo số câu hỏi; mỗi người tối đa 40 câu/giờ.</p>
+      ${st.from_env ? '' : `<div class="row"><div class="w2"><label>Khóa API (sk-ant-...)</label><input id="hd-key" type="password" autocomplete="off" placeholder="${st.has_key ? 'Đã có khóa ' + esc(st.key_hint) + ', nhập khóa mới để thay' : 'sk-ant-...'}"></div><button class="pri" id="hd-ks">Lưu khóa</button>${st.has_key ? '<button class="danger" id="hd-kd">Xóa khóa</button>' : ''}</div>`}
+      <h2>Câu hỏi gần đây của nhân viên</h2><div id="hd-log" style="max-height:420px;overflow:auto"><span class="mut">Đang tải…</span></div></div>` : ''}`);
+  drawChat();
+  const send = async () => {
+    const q = $('#hd-q').value.trim(); if (!q) return;
+    const m = { q, pending: true }; HD.chat.push(m); $('#hd-q').value = ''; $('#hd-go').disabled = true; drawChat();
+    try {
+      const r = await api('POST', '/help/ask', { question: q, company_id: S.cid || null, history: HD.chat.filter(x => x.a && x !== m).slice(-4).map(x => ({ q: x.q, a: x.a })) });
+      Object.assign(m, { pending: false, a: r.answer, arts: r.articles, notice: r.notice });
+    } catch (e) { Object.assign(m, { pending: false, notice: e.message }); }
+    if ($('#hd-chat')) { $('#hd-go').disabled = false; drawChat(); $('#hd-q').focus(); }
+  };
+  $('#hd-go').onclick = send;
+  $('#hd-q').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } };
+  if ($('#hd-clr')) $('#hd-clr').onclick = e => { e.preventDefault(); HD.chat = []; route(); };
+  $('#hd-f').oninput = e => { const v = e.target.value.trim().toLowerCase(); $$('.hd-grp .hd-art').forEach(x => x.style.display = !v || x.textContent.toLowerCase().includes(v) ? '' : 'none'); };
+  $$('.hd-grp .hd-art').forEach(x => x.ontoggle = () => { if (x.open) HD.open = x.id.slice(3); });
+  if (!d.is_admin) return;
+  const ks = async key => { try { await api('PUT', '/help/key', { key }); toast(key ? 'Đã lưu khóa API' : 'Đã xóa khóa API'); route(); } catch (e) { toast(e.message, true); } };
+  if ($('#hd-ks')) $('#hd-ks').onclick = () => { const k = $('#hd-key').value.trim(); if (!k) return toast('Nhập khóa API', true); ks(k); };
+  if ($('#hd-kd')) $('#hd-kd').onclick = () => { if (confirm('Xóa khóa API? Trợ lý sẽ chuyển sang tìm bài hướng dẫn.')) ks(''); };
+  const MODE = { ai: 'AI trả lời', search: 'Tìm thấy bài', none: '<span class="tag warn">Không tìm thấy</span>' };
+  try {
+    const log = await api('GET', '/help/log');
+    $('#hd-log').innerHTML = log.length ? `<table><tr><th>Thời gian</th><th>Người hỏi</th><th>Câu hỏi</th><th>Kết quả</th></tr>${log.map(x => `<tr><td style="white-space:nowrap">${esc(localTime(x.created_at))}</td><td>${esc(x.full_name || x.username || '')}${x.company_name ? `<br><small class="mut">${esc(x.company_name)}</small>` : ''}</td><td>${esc(x.question)}${x.answer && x.mode === 'ai' ? `<details><summary class="mut">Xem trả lời</summary><div class="hd-body">${mdLite(x.answer)}</div></details>` : ''}</td><td>${MODE[x.mode] || esc(x.mode || '')}${x.mode === 'search' ? `<br><small class="mut">${esc(x.answer || '')}</small>` : ''}</td></tr>`).join('')}</table>
+      <p class="mut">Câu hỏi "Không tìm thấy" là chỗ tài liệu hướng dẫn còn thiếu: báo để bổ sung bài mới.</p>` : '<span class="mut">Chưa có câu hỏi</span>';
+  } catch (e) { $('#hd-log').innerHTML = `<span class="tag warn">${esc(e.message)}</span>`; }
+});
+
 on(/^\/password$/, async () => {
   page('/password', `<h1>Đổi mật khẩu, xác thực 2 lớp</h1>${S.me?.user.must_change ? '<p class="tag warn">Tài khoản đang dùng mật khẩu mặc định hoặc quá dễ đoán. Vui lòng đổi mật khẩu (tối thiểu 8 ký tự, gồm chữ và số) trước khi sử dụng.</p>' : ''}<div class="card" style="max-width:400px"><label>Mật khẩu hiện tại</label><input type="password" id="o"><label style="margin-top:8px">Mật khẩu mới</label><input type="password" id="n"><label style="display:flex;gap:6px;align-items:center;font-size:13px;margin-top:6px"><input type="checkbox" id="showp"> Hiện mật khẩu</label><button class="pri" id="s" style="margin-top:10px">Đổi mật khẩu</button></div><h2>Xác thực 2 lớp (mã OTP)</h2><div class="card" style="max-width:620px" id="tfa"></div>`);
   $('#showp').onchange = e => { $('#o').type = $('#n').type = e.target.checked ? 'text' : 'password'; };
